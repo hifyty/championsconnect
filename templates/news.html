@@ -3,10 +3,10 @@
 {% block page_title %}News & Prayer{% endblock %}
 
 {% block topbar_actions %}
-{% if session.get('role') in ['super_admin','admin','content_admin'] %}
+{% if is_content_admin() %}
 <button class="btn btn-gold" onclick="openModal('addNewsModal')">+ Post Update</button>
 {% endif %}
-{% if session.get('role') == 'admin' %}
+{% if is_content_admin() %}
 <button class="btn btn-outline" onclick="openModal('scriptureModal')">✏️ Set Scripture</button>
 {% endif %}
 {% endblock %}
@@ -53,7 +53,7 @@
     {% else %}
     <p style="color:var(--slate);">No scripture set for this month yet.</p>
     {% endif %}
-    {% if session.get('role') == 'admin' %}
+    {% if is_content_admin() %}
     <button class="btn btn-sm btn-outline" style="margin-top:14px;" onclick="openModal('scriptureModal')">✏️ Update</button>
     {% endif %}
   </div>
@@ -102,7 +102,7 @@
               &nbsp;·&nbsp; 💬 {{ post.comments_count or 0 }}
             </span>
           </div>
-          {% if session.get('role') in ['super_admin','admin','content_admin'] %}
+          {% if is_content_admin() %}
           <form method="POST" action="{{ url_for('delete_news', post_id=post.id) }}" onsubmit="return confirm('Delete this post?');">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="btn btn-xs btn-danger">✕ Delete</button>
@@ -127,7 +127,7 @@
 <div style="margin-top:32px;">
   <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
     <h3 style="font-family:'Playfair Display',serif;font-size:1.1rem;color:var(--navy);">📱 Latest from Our Socials</h3>
-    {% if session.get('role') in ['super_admin','admin'] %}
+    {% if is_super_admin() %}
     <form method="POST" action="{{ url_for('social_refresh') }}" style="margin-left:auto;">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="btn btn-xs btn-outline">🔄 Refresh</button>
@@ -163,7 +163,7 @@
 {% endif %}
 
 <!-- ADMIN: PRAYER VERSE POOL -->
-{% if session.get('role') == 'admin' %}
+{% if is_content_admin() %}
 <div class="card mt-3">
   <div class="card-header">
     <div class="card-title">🙏 Prayer Verse Pool (Admin)</div>

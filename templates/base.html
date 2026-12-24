@@ -39,6 +39,9 @@
     <a href="{{ url_for('events') }}" class="nav-link {% if request.endpoint in ['events','event_detail'] %}active{% endif %}">
       <span class="nav-icon">📅</span> <span>Events</span>
     </a>
+    <a href="{{ url_for('qa_dashboard') }}" class="nav-link {% if 'qa' in request.endpoint %}active{% endif %}">
+      <span class="nav-icon">💬</span> <span>Live Q&A</span>
+    </a>
     <a href="{{ url_for('contact_page') }}" class="nav-link {% if request.endpoint=='contact_page' %}active{% endif %}">
       <span class="nav-icon">📞</span> <span>Contact Us</span>
     </a>
@@ -47,9 +50,6 @@
       <span class="nav-icon">💬</span> <span>Contact Page FAQs</span>
     </a>
     {% endif %}
-    <a href="{{ url_for('ministries_page') }}" class="nav-link {% if request.endpoint=='ministries_page' %}active{% endif %}">
-      <span class="nav-icon">⛪</span> <span>Ministries</span>
-    </a>
 
     <!-- PEOPLE — directory: super admin, finance admin, choir admin (view only) -->
     {% set _sa = session.get('role') in ['super_admin','admin'] %}
@@ -60,7 +60,7 @@
       <span class="nav-icon">👥</span> <span>Member Directory</span>
     </a>
     <a href="{{ url_for('admin_users') }}" class="nav-link {% if request.endpoint=='admin_users' %}active{% endif %}">
-      <span class="nav-icon">🔑</span> <span>Users & Roles</span>
+      <span class="nav-icon">🔑</span> <span>Accounts & Roles</span>
     </a>
     {% elif _can_view_directory %}
     <div class="nav-section-label">People</div>
@@ -81,7 +81,7 @@
     </a>
     {% if session.get('role') in _choir_roles %}
     <a href="{{ url_for('attendance') }}" class="nav-link {% if request.endpoint=='attendance' %}active{% endif %}">
-      <span class="nav-icon">✅</span> <span>Attendance</span>
+      <span class="nav-icon">✅</span> <span>Choir Attendance</span>
     </a>
     <a href="{{ url_for('songs') }}" class="nav-link {% if request.endpoint=='songs' %}active{% endif %}">
       <span class="nav-icon">🎵</span> <span>Song Library</span>
@@ -91,16 +91,16 @@
 
     <!-- CHILDREN'S MINISTRY MODULE -->
     {% if session.get('role') in ['super_admin','admin','children_admin'] %}
-    <div class="nav-section-label">🧒 Children's Ministry</div>
+    <div class="nav-section-label">🧒 Children's Check-In</div>
     <a href="{{ url_for('children_index') }}" class="nav-link {% if request.endpoint in ['children_index','children_class_detail','add_child','edit_child','child_detail'] %}active{% endif %}">
       <span class="nav-icon">🧒</span> <span>Check-In / Check-Out</span>
     </a>
     {% endif %}
 
     <!-- FINANCE MODULE -->
-    <div class="nav-section-label">💰 Finance</div>
+    <div class="nav-section-label">{% if is_finance_admin() %}💰 Finance{% else %}💰 Giving{% endif %}</div>
     <a href="{{ url_for('finance') }}" class="nav-link {% if request.endpoint in ['finance','finance_import'] %}active{% endif %}">
-      <span class="nav-icon">💰</span> <span>{% if session.get('role') in ['super_admin','admin','finance_admin','finance'] %}Donations & Finance{% else %}My Giving{% endif %}</span>
+      <span class="nav-icon">💰</span> <span>{% if session.get('role') in ['super_admin','admin','finance_admin','finance'] %}Donations & Finance{% else %}My Giving & Receipts{% endif %}</span>
     </a>
     <a href="{{ url_for('giving.give_page') }}" data-open-external class="nav-link {% if request.endpoint=='giving.give_page' %}active{% endif %}">
       <span class="nav-icon">💳</span> <span>Give Online</span>
@@ -121,23 +121,21 @@
       <span class="nav-icon">💬</span> <span>SMS Settings</span>
     </a>
     {% endif %}
-    {% if session.get('role') in ['super_admin','admin'] %}
-    <a href="{{ url_for('social_settings') }}" class="nav-link {% if request.endpoint=='social_settings' %}active{% endif %}">
-      <span class="nav-icon">📱</span> <span>Social Media Feeds</span>
-    </a>
-    {% endif %}
 
-    <!-- HOUSE FELLOWSHIP -->
-    <div class="nav-section-label">🏠 House Fellowship</div>
+    <!-- COMMUNITY -->
+    <div class="nav-section-label">👥 Community</div>
     <a href="{{ url_for('fellowship_index') }}" class="nav-link {% if 'fellowship' in request.endpoint %}active{% endif %}">
       <span class="nav-icon">🏠</span> <span>House Fellowships</span>
+    </a>
+    <a href="{{ url_for('ministries_page') }}" class="nav-link {% if request.endpoint=='ministries_page' %}active{% endif %}">
+      <span class="nav-icon">⛪</span> <span>Ministries</span>
     </a>
     {% if session.get('role') in ['super_admin','admin'] %}
     <a href="{{ url_for('fellowship_transfer_list') }}" class="nav-link {% if request.endpoint=='fellowship_transfer_list' %}active{% endif %}">
       <span class="nav-icon">🔄</span> <span>Fellowship Transfers</span>
     </a>
     {% endif %}
-    {% if session.get('role') == 'super_admin' %}
+    {% if is_super_admin() %}
     <div class="nav-section-label">⚙️ Admin</div>
     <a href="{{ url_for('church_settings_page') }}" class="nav-link {% if request.endpoint=='church_settings_page' %}active{% endif %}">
       <span class="nav-icon">🏛️</span> <span>Church Settings</span>
@@ -145,13 +143,13 @@
     <a href="{{ url_for('audit_log_page') }}" class="nav-link {% if request.endpoint=='audit_log_page' %}active{% endif %}">
       <span class="nav-icon">🔍</span> <span>Audit Log</span>
     </a>
+    <a href="{{ url_for('social_settings') }}" class="nav-link {% if request.endpoint=='social_settings' %}active{% endif %}">
+      <span class="nav-icon">📱</span> <span>Social Media Feeds</span>
+    </a>
     {% endif %}
 
     <!-- MY ACCOUNT — everyone -->
     <div class="nav-section-label">My Account</div>
-    <a href="{{ url_for('qa_dashboard') }}" class="nav-link {% if 'qa' in request.endpoint %}active{% endif %}">
-      <span class="nav-icon">💬</span> <span>Live Q&A</span>
-    </a>
     <a href="{{ url_for('member_portal') }}" class="nav-link {% if request.endpoint=='member_portal' %}active{% endif %}">
       <span class="nav-icon">🙋</span> <span>My Portal</span>
     </a>
@@ -164,7 +162,7 @@
       <div class="user-avatar">{{ current_user.first_name[0] }}{{ current_user.last_name[0] }}</div>
       <div class="user-info">
         <div class="name">{{ current_user.first_name }} {{ current_user.last_name }}</div>
-        <div class="role">{{ {'super_admin':'Super Admin','finance_admin':'Finance Admin','choir_admin':'Choir Admin','content_admin':'Content Admin','events_admin':'Events Admin','member':'Member'}.get(current_user.role, current_user.role|title) }}</div>
+        <div class="role">{{ {'super_admin':'Super Admin','finance_admin':'Finance Admin','choir_admin':'Choir Admin','content_admin':'Content Admin','events_admin':'Events Admin','children_admin':'Children\'s Admin','admin':'Super Admin','finance':'Finance Admin','member':'Member'}.get(current_user.role, current_user.role|title) }}</div>
       </div>
     </div>
     {% endif %}

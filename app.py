@@ -21,7 +21,7 @@ app = Flask(__name__)
 # in production) so sessions survive restarts/redeploys and stay consistent
 # across gunicorn workers. Falls back to a random key (old behavior) if unset.
 app.secret_key = os.environ.get('SECRET_KEY') or secrets.token_hex(32)
-DATABASE = os.path.join(os.path.dirname(__file__), 'church.db')
+DATABASE = os.environ.get('DATABASE_PATH') or os.path.join(os.path.dirname(__file__), 'church.db')
 
 # CSRF protection on every POST/PUT/PATCH/DELETE request -- every <form> in
 # templates/ carries a hidden csrf_token field (added app-wide; see git log).
@@ -1196,57 +1196,37 @@ def init_db():
 
 # ─────────────────────────────────────────────
 # ROLE SYSTEM
-# Roles: super_admin, finance_admin, choir_admin,
-#        content_admin, events_admin, member
-# Legacy: admin→super_admin, finance→finance_admin
+# Roles: super_admin (alias: admin), finance_admin (alias: finance),
+#        choir_admin, content_admin, events_admin, children_admin, member.
+#        "Fellowship leader" is not a user role: it is a person's role
+#        inside a house fellowship (fellowship_members.role = 'leader').
+# Rule: a super admin can do everything; every other admin role manages
+# ONLY its own module. The sidebar (templates/base.html) must never show
+# something the server wouldn't allow, and the server must never allow
+# something the sidebar hides -- tests/test_access_control.py checks both.
 # ─────────────────────────────────────────────
 
 ROLE_HIERARCHY = {
-    'super_admin':   100,
-    'admin':         100,  # legacy alias
-    'finance_admin': 50,
-    'finance':       50,   # legacy alias
-    'choir_admin':   50,
-    'content_admin': 50,
-    'events_admin':  50,
+    'super_admin':    100,
+    'admin':          100,  # legacy alias
+    'finance_admin':  50,
+    'finance':        50,   # legacy alias
+    'choir_admin':    50,
+    'content_admin':  50,
+    'events_admin':   50,
     'children_admin': 50,
-    'member':        10,
-}
-
-def get_role_level(role):
-    return ROLE_HIERARCHY.get(role or 'member', 10)
-
-def is_super_admin():
-    return session.get('role') in ('super_admin', 'admin')
-
-def is_finance_admin():
-    return session.get('role') in ('super_admin','admin','finance_admin','finance')
-
-def is_choir_admin():
-    return session.get('role') in ('super_admin','admin','choir_admin')
-
-def is_content_admin():
-    return session.get('role') in ('super_admin','admin','content_admin')
-
-def is_events_admin():
-    return session.get('role') in ('super_admin','admin','events_admin')
-
-# ─────────────────────────────────────────────
-# ROLE SYSTEM
-# ─────────────────────────────────────────────
-ROLE_HIERARCHY = {
-    'super_admin': 100, 'admin': 100,
-    'finance_admin': 50, 'finance': 50,
-    'choir_admin': 50, 'content_admin': 50, 'events_admin': 50,
-    'member': 10,
+    'member':         10,
 }
 def get_role_level(role): return ROLE_HIERARCHY.get(role or 'member', 10)
+
 def is_super_admin():    return session.get('role') in ('super_admin','admin')
 def is_finance_admin():  return session.get('role') in ('super_admin','admin','finance_admin','finance')
 def is_choir_admin():    return session.get('role') in ('super_admin','admin','choir_admin')
 def is_content_admin():  return session.get('role') in ('super_admin','admin','content_admin')
 def is_events_admin():   return session.get('role') in ('super_admin','admin','events_admin')
 def is_children_admin(): return session.get('role') in ('super_admin','admin','children_admin')
+def is_comms_admin():    return session.get('role') in ('super_admin','admin','finance_admin','finance')  # mass email / SMS
+def is_choir_viewer():   return is_choir_admin() or bool(session.get('is_choir_member'))
 
 def is_fellowship_admin():
     return session.get('role') in ('super_admin', 'admin', 'fellowship_leader')
@@ -1257,6 +1237,25 @@ def get_user_fellowship(user_id):
         JOIN fellowship_members fm ON hf.id=fm.fellowship_id
         JOIN members m ON fm.member_id=m.id
         WHERE m.user_id=?""", [user_id], one=True)
+
+def fellowship_access(fellowship_id, leader_only=False):
+    """True if the current user may act inside this house fellowship:
+    super admins always; otherwise only a member (or, with leader_only,
+    a leader) of THAT fellowship -- not of any other one."""
+    if is_super_admin():
+        return True
+    my = get_user_fellowship(session.get('user_id'))
+    if not my or my['id'] != fellowship_id:
+        return False
+    return (not leader_only) or my['fm_role'] == 'leader'
+
+def _can_list_members():
+    """Who may fetch the member-name list (used by the 'add member' box on a
+    fellowship page): directory viewers and fellowship leaders."""
+    if session.get('role') in ('super_admin','admin','finance_admin','finance','choir_admin'):
+        return True
+    my = get_user_fellowship(session.get('user_id'))
+    return bool(my and my['fm_role'] == 'leader')
 
 def login_required(f):
     @wraps(f)
@@ -1283,10 +1282,13 @@ def _force_default_password_change():
     return redirect(url_for('church_settings_page'))
 
 def admin_required(f):
+    """Super admin only. (It used to mean "any role at level 50+", which let
+    every module admin into mass email, exports and QuickBooks. Prefer the
+    specific per-module decorators below.)"""
     @wraps(f)
     def decorated(*args, **kwargs):
         if 'user_id' not in session: return redirect(url_for('login'))
-        if get_role_level(session.get('role')) < 50:
+        if not is_super_admin():
             flash('Access denied — admin role required.','danger')
             return redirect(url_for('dashboard'))
         return f(*args, **kwargs)
@@ -1379,6 +1381,28 @@ def children_required(f):
         return f(*args, **kwargs)
     return decorated
 
+def comms_required(f):
+    """Mass email / SMS: super admin and finance admin."""
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if 'user_id' not in session: return redirect(url_for('login'))
+        if not is_comms_admin():
+            flash('Access denied — communications access required.','danger')
+            return redirect(url_for('dashboard'))
+        return f(*args, **kwargs)
+    return decorated
+
+def choir_view_required(f):
+    """Choir admins and active choir members (e.g. to see the duty roster)."""
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if 'user_id' not in session: return redirect(url_for('login'))
+        if not is_choir_viewer():
+            flash('Access denied — choir members only.','danger')
+            return redirect(url_for('dashboard'))
+        return f(*args, **kwargs)
+    return decorated
+
 def get_current_user():
     if 'user_id' in session:
         return query_db("SELECT * FROM users WHERE id=?", [session['user_id']], one=True)
@@ -1390,7 +1414,8 @@ def inject_globals():
         current_user=get_current_user(), now=datetime.now(), date=date,
         is_super_admin=is_super_admin, is_finance_admin=is_finance_admin,
         is_choir_admin=is_choir_admin, is_content_admin=is_content_admin,
-        is_events_admin=is_events_admin,
+        is_events_admin=is_events_admin, is_children_admin=is_children_admin,
+        is_comms_admin=is_comms_admin, is_choir_viewer=is_choir_viewer,
     )
 
 
@@ -1655,6 +1680,8 @@ def dashboard():
 @app.route('/members/json')
 @login_required
 def members_json():
+    if not _can_list_members():
+        return jsonify([]), 403
     members = query_db("SELECT id,first_name,last_name,voice_part FROM members WHERE status='active' ORDER BY last_name")
     return jsonify([dict(m) for m in members])
 
@@ -1733,7 +1760,7 @@ def delete_member(member_id):
 # ─────────── ROSTER ───────────
 
 @app.route('/roster')
-@login_required
+@choir_view_required
 def roster():
     upcoming = query_db("""SELECT dr.*,m.first_name,m.last_name,m.voice_part,m.section FROM duty_roster dr
         JOIN members m ON dr.member_id=m.id WHERE dr.scheduled_date>=date('now')
@@ -1748,7 +1775,7 @@ def roster():
     return render_template('roster.html', grouped=grouped, past=past, members_list=members_list)
 
 @app.route('/roster/add', methods=['POST'])
-@login_required
+@choir_required
 def add_duty():
     execute_db("INSERT INTO duty_roster (member_id,duty_type,scheduled_date,service_type,notes) VALUES (?,?,?,?,?)", (
         request.form.get('member_id'), request.form.get('duty_type'),
@@ -1756,7 +1783,7 @@ def add_duty():
     flash('Duty assigned!','success'); return redirect(url_for('roster'))
 
 @app.route('/roster/<int:duty_id>/delete', methods=['POST'])
-@login_required
+@choir_required
 def delete_duty(duty_id):
     execute_db("DELETE FROM duty_roster WHERE id=?", [duty_id])
     flash('Duty removed.','info'); return redirect(url_for('roster'))
@@ -1778,7 +1805,7 @@ def news():
                            scripture=scripture, verses_pool=verses_pool)
 
 @app.route('/news/add', methods=['POST'])
-@admin_required  # admin and finance only
+@content_required
 def add_news():
     execute_db("INSERT INTO news_posts (title,body,category,is_published,pinned,created_by) VALUES (?,?,?,?,?,?)", (
         request.form.get('title'), request.form.get('body'), request.form.get('category','announcement'),
@@ -1786,26 +1813,26 @@ def add_news():
     flash('Post published! ✅','success'); return redirect(url_for('news'))
 
 @app.route('/news/<int:post_id>/delete', methods=['POST'])
-@admin_required  # admin and finance only
+@content_required
 def delete_news(post_id):
     execute_db("DELETE FROM news_posts WHERE id=?", [post_id])
     flash('Post deleted.','info'); return redirect(url_for('news'))
 
 @app.route('/news/verse/add', methods=['POST'])
-@admin_required
+@content_required
 def add_verse():
     execute_db("INSERT INTO prayer_verses (reference,verse_text,is_active,added_by) VALUES (?,?,1,?)", (
         request.form.get('reference'), request.form.get('verse_text'), session.get('user_id')))
     flash('Verse added to prayer pool!','success'); return redirect(url_for('news'))
 
 @app.route('/news/verse/<int:verse_id>/delete', methods=['POST'])
-@admin_required
+@content_required
 def delete_verse(verse_id):
     execute_db("DELETE FROM prayer_verses WHERE id=?", [verse_id])
     flash('Verse removed.','info'); return redirect(url_for('news'))
 
 @app.route('/news/scripture/set', methods=['POST'])
-@admin_required
+@content_required
 def set_scripture():
     my = request.form.get('month_year') or datetime.now().strftime('%Y-%m')
     if query_db("SELECT id FROM scripture_month WHERE month_year=?", [my], one=True):
@@ -1822,7 +1849,7 @@ def set_scripture():
 # ─────────── MASS EMAIL ───────────
 
 @app.route('/email', methods=['GET'])
-@admin_required
+@comms_required
 def email_blast():
     settings      = query_db("SELECT * FROM email_settings LIMIT 1", one=True)
     blast_history = query_db("""SELECT eb.*,u.first_name,u.last_name FROM email_blasts eb
@@ -1834,7 +1861,7 @@ def email_blast():
         blast_history=blast_history, mailing_list=mailing_list, all_with_email=all_with_email)
 
 @app.route('/email/settings', methods=['POST'])
-@admin_required
+@comms_required
 def save_email_settings():
     execute_db("""UPDATE email_settings SET smtp_host=?,smtp_port=?,smtp_user=?,smtp_password=?,
         sender_name=?,updated_at=CURRENT_TIMESTAMP WHERE id=1""", (
@@ -1844,7 +1871,7 @@ def save_email_settings():
     flash('Email settings saved! ✅','success'); return redirect(url_for('email_blast'))
 
 @app.route('/email/send', methods=['POST'])
-@admin_required
+@comms_required
 def send_blast():
     subject = request.form.get('subject','').strip()
     body    = request.form.get('body','').strip()
@@ -1915,7 +1942,7 @@ def send_blast():
     return redirect(url_for('email_blast'))
 
 @app.route('/email/member/<int:member_id>/toggle', methods=['POST'])
-@login_required
+@comms_required
 def toggle_mailing_list(member_id):
     member = query_db("SELECT * FROM members WHERE id=?", [member_id], one=True)
     if member:
@@ -1979,7 +2006,7 @@ def finance():
             this_year_total=this_year_total)
 
 @app.route('/finance/donate', methods=['POST'])
-@admin_required
+@finance_required
 def add_donation():
     execute_db("""INSERT INTO donations (member_id,donor_name,amount,category_id,donation_date,payment_method,reference_number,notes,recorded_by)
         VALUES (?,?,?,?,?,?,?,?,?)""", (
@@ -1992,7 +2019,7 @@ def add_donation():
     flash('Donation recorded!','success'); return redirect(url_for('finance'))
 
 @app.route('/finance/donation/<int:donation_id>/edit', methods=['POST'])
-@admin_required
+@finance_required
 def edit_donation(donation_id):
     execute_db("""UPDATE donations SET member_id=?,donor_name=?,amount=?,category_id=?,
         donation_date=?,payment_method=?,reference_number=?,notes=? WHERE id=?""", (
@@ -2003,13 +2030,13 @@ def edit_donation(donation_id):
     flash('Donation updated!','success'); return redirect(url_for('finance'))
 
 @app.route('/finance/donation/<int:donation_id>/delete', methods=['POST'])
-@admin_required
+@finance_required
 def delete_donation(donation_id):
     execute_db("DELETE FROM donations WHERE id=?", [donation_id])
     flash('Donation deleted.','info'); return redirect(url_for('finance'))
 
 @app.route('/finance/expense', methods=['POST'])
-@admin_required
+@finance_required
 def add_expense():
     execute_db("""INSERT INTO expenses (category_id,description,amount,expense_date,payment_method,receipt_number,notes,approved_by)
         VALUES (?,?,?,?,?,?,?,?)""", (
@@ -2020,13 +2047,13 @@ def add_expense():
     flash('Expense recorded.','success'); return redirect(url_for('finance'))
 
 @app.route('/finance/expense/<int:expense_id>/delete', methods=['POST'])
-@admin_required
+@finance_required
 def delete_expense(expense_id):
     execute_db("DELETE FROM expenses WHERE id=?", [expense_id])
     flash('Expense deleted.','info'); return redirect(url_for('finance'))
 
 @app.route('/finance/import', methods=['GET','POST'])
-@admin_required
+@finance_required
 def finance_import():
     """Import donations from CSV — QuickBooks export format supported"""
     results = None
@@ -2110,7 +2137,7 @@ def events():
     return render_template('events.html', upcoming=upcoming, past=past)
 
 @app.route('/events/add', methods=['POST'])
-@login_required
+@events_required
 def add_event():
     import uuid
     flyer_filename = None
@@ -2133,7 +2160,7 @@ def add_event():
     return redirect(url_for('events'))
 
 @app.route('/events/<int:event_id>/delete', methods=['POST'])
-@login_required
+@events_required
 def delete_event(event_id):
     ev = query_db("SELECT flyer_filename FROM events WHERE id=?", [event_id], one=True)
     if ev and ev['flyer_filename']:
@@ -2157,7 +2184,7 @@ def event_detail(event_id):
 # ─────────── ATTENDANCE ───────────
 
 @app.route('/attendance')
-@login_required
+@choir_required
 def attendance():
     # Service attendance summary — group by date
     services = query_db("""
@@ -2193,7 +2220,7 @@ def attendance():
         active_members=active_members, member_rates=member_rates)
 
 @app.route('/attendance/service/record', methods=['POST'])
-@login_required
+@choir_required
 def record_service_attendance():
     service_date = request.form.get('service_date')
     service_type = request.form.get('service_type', 'Sunday Service')
@@ -2208,7 +2235,7 @@ def record_service_attendance():
     return redirect(url_for('attendance'))
 
 @app.route('/attendance/service/quick', methods=['POST'])
-@login_required
+@choir_required
 def quick_service_attendance():
     """Quick mark — check present members from a checkbox list"""
     service_date  = request.form.get('service_date')
@@ -2225,7 +2252,7 @@ def quick_service_attendance():
     return redirect(url_for('attendance'))
 
 @app.route('/attendance/rehearsal/add', methods=['POST'])
-@login_required
+@choir_required
 def add_rehearsal():
     execute_db("""INSERT INTO rehearsals (title,rehearsal_date,start_time,end_time,location,notes,created_by)
         VALUES (?,?,?,?,?,?,?)""", (
@@ -2240,7 +2267,7 @@ def add_rehearsal():
     return redirect(url_for('attendance'))
 
 @app.route('/attendance/rehearsal/<int:rehearsal_id>/mark', methods=['POST'])
-@login_required
+@choir_required
 def mark_rehearsal_attendance(rehearsal_id):
     present_ids = set(request.form.getlist('present'))
     all_members = query_db("SELECT id FROM members WHERE status='active'")
@@ -2254,7 +2281,7 @@ def mark_rehearsal_attendance(rehearsal_id):
     return redirect(url_for('attendance'))
 
 @app.route('/attendance/rehearsal/<int:rehearsal_id>/delete', methods=['POST'])
-@admin_required
+@choir_required
 def delete_rehearsal(rehearsal_id):
     execute_db("DELETE FROM rehearsals WHERE id=?", [rehearsal_id])
     flash('Rehearsal deleted.', 'info')
@@ -2393,7 +2420,7 @@ def change_password():
     return render_template('change_password.html')
 
 @app.route('/admin/reset-password/<int:user_id>', methods=['POST'])
-@admin_required
+@super_admin_required
 def admin_reset_password(user_id):
     new_pw = request.form.get('new_password','')
     if len(new_pw) < 6:
@@ -2549,7 +2576,7 @@ def reset_password(token):
 # ─────────── SONG LIBRARY ───────────
 
 @app.route('/songs')
-@login_required
+@choir_required
 def songs():
     search = request.args.get('search','')
     status = request.args.get('status','active')
@@ -2563,7 +2590,7 @@ def songs():
     return render_template('songs.html', songs=all_songs, search=search, status=status)
 
 @app.route('/songs/add', methods=['POST'])
-@login_required
+@choir_required
 def add_song():
     execute_db("""INSERT INTO songs (title,artist,key_signature,tempo,genre,youtube_url,lyrics_notes,status,added_by)
         VALUES (?,?,?,?,?,?,?,?,?)""", (
@@ -2576,7 +2603,7 @@ def add_song():
     return redirect(url_for('songs'))
 
 @app.route('/songs/<int:song_id>/edit', methods=['POST'])
-@login_required
+@choir_required
 def edit_song(song_id):
     execute_db("""UPDATE songs SET title=?,artist=?,key_signature=?,tempo=?,genre=?,
         youtube_url=?,lyrics_notes=?,status=? WHERE id=?""", (
@@ -2588,7 +2615,7 @@ def edit_song(song_id):
     return redirect(url_for('songs'))
 
 @app.route('/songs/<int:song_id>/delete', methods=['POST'])
-@admin_required
+@choir_required
 def delete_song(song_id):
     execute_db("DELETE FROM songs WHERE id=?", [song_id])
     flash('Song removed.', 'info')
@@ -2854,7 +2881,7 @@ def donation_receipt_pdf(member_id):
 # ─────────── EXPORT ───────────
 
 @app.route('/export/members')
-@admin_required
+@finance_required
 def export_members():
     import csv, io
     members = query_db("SELECT * FROM members ORDER BY last_name,first_name")
@@ -2872,7 +2899,7 @@ def export_members():
         headers={'Content-Disposition': f'attachment;filename=champions_connect_members_{date.today()}.csv'})
 
 @app.route('/export/donations')
-@admin_required
+@finance_required
 def export_donations():
     import csv, io
     year = request.args.get('year', datetime.now().year)
@@ -2896,7 +2923,7 @@ def export_donations():
         headers={'Content-Disposition': f'attachment;filename=champions_connect_donations_{year}.csv'})
 
 @app.route('/export/roster')
-@login_required
+@choir_required
 def export_roster():
     import csv, io
     duties = query_db("""SELECT dr.scheduled_date,dr.duty_type,dr.service_type,
@@ -2919,7 +2946,7 @@ def export_roster():
 # ─────────── DUTY REMINDERS ───────────
 
 @app.route('/roster/remind', methods=['POST'])
-@admin_required
+@choir_required
 def schedule_reminder():
     duty_id     = request.form.get('duty_id')
     remind_when = request.form.get('remind_when', 'same_day_morning')
@@ -2935,14 +2962,14 @@ def schedule_reminder():
     return redirect(url_for('roster'))
 
 @app.route('/roster/remind/<int:reminder_id>/delete', methods=['POST'])
-@admin_required
+@choir_required
 def delete_reminder(reminder_id):
     execute_db("DELETE FROM duty_reminders WHERE id=?", [reminder_id])
     flash('Reminder removed.', 'info')
     return redirect(url_for('roster'))
 
 @app.route('/roster/remind/send-now', methods=['POST'])
-@admin_required
+@choir_required
 def send_reminder_now():
     """Manually trigger a reminder email/SMS for a specific duty"""
     duty_id = request.form.get('duty_id')
@@ -3027,7 +3054,7 @@ def send_reminder_now():
 # ─────────── SMS SETTINGS ───────────
 
 @app.route('/settings/sms', methods=['GET','POST'])
-@admin_required
+@comms_required
 def sms_settings_page():
     if request.method == 'POST':
         execute_db("""UPDATE sms_settings SET
@@ -3104,14 +3131,14 @@ def qb_refresh_token_if_needed():
 
 
 @app.route('/quickbooks')
-@admin_required
+@finance_required
 def quickbooks():
     s        = get_qb_settings()
     sync_log = query_db("SELECT * FROM qb_sync_log ORDER BY synced_at DESC LIMIT 20")
     return render_template('quickbooks.html', settings=s, sync_log=sync_log)
 
 @app.route('/quickbooks/settings', methods=['POST'])
-@admin_required
+@finance_required
 def qb_save_settings():
     redirect_uri = request.form.get('redirect_uri') or request.host_url.rstrip('/') + '/quickbooks/callback'
     execute_db("""UPDATE qb_settings SET client_id=?,client_secret=?,redirect_uri=?,updated_at=CURRENT_TIMESTAMP WHERE id=1""",
@@ -3120,7 +3147,7 @@ def qb_save_settings():
     return redirect(url_for('quickbooks'))
 
 @app.route('/quickbooks/connect')
-@admin_required
+@finance_required
 def qb_connect():
     """Redirect user to QuickBooks OAuth authorization page"""
     import urllib.parse
@@ -3138,7 +3165,7 @@ def qb_connect():
     return redirect(f"https://appcenter.intuit.com/connect/oauth2?{params}")
 
 @app.route('/quickbooks/callback')
-@admin_required
+@finance_required
 def qb_callback():
     """Handle OAuth callback from QuickBooks"""
     import urllib.request, urllib.parse, json, base64
@@ -3173,7 +3200,7 @@ def qb_callback():
     return redirect(url_for('quickbooks'))
 
 @app.route('/quickbooks/disconnect', methods=['POST'])
-@admin_required
+@finance_required
 def qb_disconnect():
     execute_db("UPDATE qb_settings SET is_connected=0,access_token=NULL,refresh_token=NULL,realm_id=NULL WHERE id=1")
     flash('Disconnected from QuickBooks.', 'info')
@@ -3183,7 +3210,7 @@ def qb_disconnect():
 # ── QB SYNC: QB → Champions Connect ──
 
 @app.route('/quickbooks/sync/from-qb', methods=['POST'])
-@admin_required
+@finance_required
 def qb_sync_from_qb():
     """Pull data FROM QuickBooks INTO Champions Connect"""
     import urllib.request, json
@@ -3316,7 +3343,7 @@ def qb_sync_from_qb():
 # ── QB SYNC: Champions Connect → QB ──
 
 @app.route('/quickbooks/sync/to-qb', methods=['POST'])
-@admin_required
+@finance_required
 def qb_sync_to_qb():
     """Push data FROM Champions Connect TO QuickBooks"""
     import urllib.request, json
@@ -3603,7 +3630,7 @@ def choir_remove_member(member_id):
 # ═══════════════════════════════════════════════════════
 
 @app.route('/roster/choir-members')
-@login_required
+@choir_required
 def choir_members_for_roster():
     """API: return only choir members for roster assignment"""
     members = query_db("""SELECT m.id,m.first_name,m.last_name,cm.voice_part
@@ -3704,7 +3731,7 @@ def social_settings():
     return render_template('social_settings.html', fb=fb, ig=ig)
 
 @app.route('/social/refresh', methods=['POST'])
-@admin_required
+@super_admin_required
 def social_refresh():
     """Fetch latest posts from configured social platforms and cache them"""
     import urllib.request, json
@@ -4298,6 +4325,9 @@ def fellowship_prayer(fellowship_id):
 @app.route('/fellowship/<int:fellowship_id>/prayer/<int:pr_id>/answered', methods=['POST'])
 @login_required
 def fellowship_prayer_answered(fellowship_id, pr_id):
+    if not fellowship_access(fellowship_id, leader_only=True):
+        flash('Access denied.', 'danger')
+        return redirect(url_for('fellowship_index'))
     execute_db("UPDATE fellowship_prayer_requests SET is_answered=1 WHERE id=? AND fellowship_id=?",
         [pr_id, fellowship_id])
     flash('Marked as answered! 🙌 Praise God!', 'success')
@@ -4332,6 +4362,9 @@ def fellowship_attendance(fellowship_id):
 @app.route('/fellowship/<int:fellowship_id>/attendance/new', methods=['POST'])
 @login_required
 def fellowship_attendance_new(fellowship_id):
+    if not fellowship_access(fellowship_id):
+        flash('Access denied.', 'danger')
+        return redirect(url_for('fellowship_index'))
     session_date = request.form.get('session_date', date.today().isoformat())
     session_type = request.form.get('session_type', 'Regular Meeting')
     notes        = request.form.get('notes', '')
@@ -4385,6 +4418,9 @@ def fellowship_events(fellowship_id):
 @app.route('/fellowship/<int:fellowship_id>/events/<int:event_id>/delete', methods=['POST'])
 @login_required
 def fellowship_delete_event(fellowship_id, event_id):
+    if not fellowship_access(fellowship_id):
+        flash('Access denied.', 'danger')
+        return redirect(url_for('fellowship_index'))
     execute_db("DELETE FROM fellowship_events WHERE id=? AND fellowship_id=?", [event_id, fellowship_id])
     flash('Event removed.', 'info')
     return redirect(url_for('fellowship_events', fellowship_id=fellowship_id))
@@ -4478,6 +4514,12 @@ def fellowship_transfer_approve(req_id):
 @login_required
 def fellowship_transfer_decline(req_id):
     """Leader or admin declines a transfer request"""
+    if not is_super_admin():
+        my = get_user_fellowship(session['user_id'])
+        req_check = query_db('SELECT * FROM fellowship_transfer_requests WHERE id=?', [req_id], one=True)
+        if not my or not req_check or my['id'] != req_check['to_fellowship_id'] or my['fm_role'] != 'leader':
+            flash('Access denied.', 'danger')
+            return redirect(url_for('fellowship_index'))
     execute_db(
         "UPDATE fellowship_transfer_requests SET status='declined', reviewed_by=?, reviewed_at=datetime('now') WHERE id=?",
         [session['user_id'], req_id])

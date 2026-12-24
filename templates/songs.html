@@ -51,7 +51,7 @@
         </a>
         {% endif %}
         <button class="btn btn-sm btn-outline" onclick="openEditSong({{ song.id }}, '{{ song.title|replace("'","\\'") }}', '{{ song.artist or '' }}', '{{ song.key_signature or '' }}', '{{ song.tempo or '' }}', '{{ song.genre or '' }}', '{{ song.youtube_url or '' }}', '{{ song.lyrics_notes|replace("'","\\'") if song.lyrics_notes else '' }}', '{{ song.status }}')">Edit</button>
-        {% if session.get('role') == 'admin' %}
+        {% if is_choir_admin() %}
         <form method="POST" action="{{ url_for('delete_song', song_id=song.id) }}" onsubmit="return confirm('Remove song?');" style="margin-left:auto;">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="btn btn-xs btn-danger">✕</button>

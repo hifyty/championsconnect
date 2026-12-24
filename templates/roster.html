@@ -3,7 +3,7 @@
 {% block page_title %}Choir Duty Roster{% endblock %}
 
 {% block topbar_actions %}
-<button class="btn btn-gold" onclick="openModal('addDutyModal')">+ Assign Duty</button>
+{% if is_choir_admin() %}<button class="btn btn-gold" onclick="openModal('addDutyModal')">+ Assign Duty</button>{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -38,16 +38,18 @@
           <div class="duty-voice">{{ duty.voice_part }} · {{ duty.section }}</div>
           <div style="margin-top:10px;display:flex;gap:5px;align-items:center;">
             <span class="badge badge-{{ duty.status }}">{{ duty.status }}</span>
-            {% if session.get('role') in ['admin','finance'] %}
+            {% if is_choir_admin() %}
             <button class="btn btn-xs btn-outline" style="margin-left:4px;"
               onclick="openReminderModal({{ duty.id }}, '{{ duty.first_name }} {{ duty.last_name }}', '{{ duty.duty_type }}', '{{ duty.scheduled_date }}')">
               🔔 Remind
             </button>
             {% endif %}
+            {% if is_choir_admin() %}
             <form method="POST" action="{{ url_for('delete_duty', duty_id=duty.id) }}" style="margin-left:auto;" onsubmit="return confirm('Remove this duty?');">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <button type="submit" class="btn btn-xs btn-danger">✕</button>
             </form>
+            {% endif %}
           </div>
         </div>
         {% endfor %}

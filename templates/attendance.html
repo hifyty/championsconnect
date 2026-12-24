@@ -117,7 +117,7 @@
             <span class="badge badge-scheduled">Not marked</span>
             {% endif %}
             <button class="btn btn-sm btn-gold" onclick="openMarkModal({{ r.id }}, '{{ r.title }}', '{{ r.rehearsal_date }}')">Mark Attendance</button>
-            {% if session.get('role') == 'admin' %}
+            {% if is_choir_admin() %}
             <form method="POST" action="{{ url_for('delete_rehearsal', rehearsal_id=r.id) }}" onsubmit="return confirm('Delete rehearsal?');">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <button type="submit" class="btn btn-sm btn-danger">✕</button>

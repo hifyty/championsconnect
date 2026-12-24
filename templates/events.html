@@ -3,7 +3,7 @@
 {% block page_title %}Events{% endblock %}
 
 {% block topbar_actions %}
-<button class="btn btn-gold" onclick="openModal('addEventModal')">+ Add Event</button>
+{% if is_events_admin() %}<button class="btn btn-gold" onclick="openModal('addEventModal')">+ Add Event</button>{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -80,7 +80,7 @@
              download class="btn btn-xs btn-outline">⬇ Flyer</a>
           {% endif %}
           {% endif %}
-          {% if session.get('role') in ['admin','finance'] %}
+          {% if is_events_admin() %}
           <form method="POST" action="{{ url_for('delete_event', event_id=ev.id) }}"
                 style="margin-left:auto;" onsubmit="return confirm('Delete this event?');">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

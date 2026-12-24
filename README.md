@@ -241,3 +241,14 @@ church_app_full/
 ## GitHub
 
 https://github.com/hifyty/championsconnect
+
+## Running the tests
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+`tests/test_access_control.py` checks, for every role, which pages and actions
+it can and can't reach, and that the sidebar matches. It always uses a
+throwaway database and ignores `DATABASE_URL`, so it never touches real data.
+Run it before every deploy that touches roles, routes or the sidebar.
