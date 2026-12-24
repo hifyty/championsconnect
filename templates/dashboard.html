@@ -202,6 +202,23 @@
   </div>
 </div>
 
+{% if my_service_parts %}
+<div class="card mb-2" id="my-service-parts" style="border-left:5px solid #dc2626;">
+  <div class="card-header">
+    <div class="card-title" style="color:#b91c1c;">🗓️ You're serving</div>
+    <a href="{{ url_for('service.view', plan_id=my_service_parts[0].plan_id) }}" class="btn btn-sm btn-outline">View order of service</a>
+  </div>
+  <div class="card-body">
+    {% for p in my_service_parts %}
+    <div style="padding:6px 0;{% if not loop.last %}border-bottom:1px solid #f1f1f1;{% endif %}">
+      <strong style="color:#b91c1c;">{{ p.part }}</strong>
+      <span style="color:var(--slate);font-size:0.85rem;"> · {{ p.plan_title }} · {{ p.service_date|pretty_date }}{% if p.item_time %} · {{ p.item_time }}{% endif %}</span>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
 <!-- My stats -->
 <div class="stats-grid">
   <div class="stat-card blue">
@@ -240,7 +257,7 @@
   <div class="card">
     <div class="card-header">
       <div class="card-title">📋 My Upcoming Duties</div>
-      <a href="{{ url_for('roster') }}" class="btn btn-sm btn-outline">Full Roster</a>
+      {% if is_choir_viewer() %}<a href="{{ url_for('roster') }}" class="btn btn-sm btn-outline">Full Roster</a>{% endif %}
     </div>
     <div class="card-body" style="padding:0;">
       {% if my_duties %}

@@ -1,0 +1,121 @@
+{% extends 'base.html' %}
+{% block title %}Order of Service{% endblock %}
+{% block page_title %}Order of Service{% endblock %}
+
+{% block topbar_actions %}
+{% if admin %}<button class="btn btn-gold" onclick="openModal('newPlanModal')">+ New Service</button>{% endif %}
+{% endblock %}
+
+{% block content %}
+
+{% if admin %}
+  <p style="color:var(--slate);font-size:0.9rem;margin-bottom:16px;">
+    Build the order of service, assign people to each part, then publish it. Only the people you assign
+    can see a published order of service, and they see all of it with their own parts highlighted.
+  </p>
+
+  <div class="card mb-2">
+    <div class="card-header"><div class="card-title">Upcoming</div></div>
+    <div class="card-body" style="padding:0;">
+      {% if upcoming %}
+      {% for p in upcoming %}
+      <a href="{{ url_for('service.view', plan_id=p.id) }}" style="display:flex;align-items:center;gap:14px;padding:14px 20px;border-bottom:1px solid #f1f1f1;text-decoration:none;color:inherit;flex-wrap:wrap;">
+        <div style="flex:1;min-width:200px;">
+          <div style="font-weight:700;color:var(--navy);">{{ p.title }}</div>
+          <div style="color:var(--slate);font-size:0.85rem;">{{ p.service_date|pretty_date }}{% if p.start_time %} · {{ p.start_time }}{% endif %} · {{ p.item_count }} part{{ '' if p.item_count == 1 else 's' }}</div>
+        </div>
+        {% if p.is_published %}<span class="badge badge-active">Published</span>{% else %}<span class="badge badge-inactive">Draft</span>{% endif %}
+      </a>
+      {% endfor %}
+      {% else %}
+      <div class="empty-state" style="padding:28px;"><p>No upcoming services yet. Tap “+ New Service” to start one.</p></div>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if past %}
+  <div class="card">
+    <div class="card-header"><div class="card-title">Recent past</div></div>
+    <div class="card-body" style="padding:0;">
+      {% for p in past %}
+      <a href="{{ url_for('service.view', plan_id=p.id) }}" style="display:flex;align-items:center;gap:14px;padding:12px 20px;border-bottom:1px solid #f1f1f1;text-decoration:none;color:inherit;">
+        <div style="flex:1;">
+          <div style="font-weight:600;color:var(--navy);">{{ p.title }}</div>
+          <div style="color:var(--slate);font-size:0.82rem;">{{ p.service_date|pretty_date }}</div>
+        </div>
+        {% if not p.is_published %}<span class="badge badge-inactive">Draft</span>{% endif %}
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="modal-overlay" id="newPlanModal">
+    <div class="modal" style="max-width:480px;">
+      <div class="modal-header">
+        <div class="modal-title">🗓️ New Order of Service</div>
+        <button class="modal-close" onclick="closeModal('newPlanModal')">✕</button>
+      </div>
+      <form method="POST" action="{{ url_for('service.new_plan') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="modal-body">
+          <div class="form-group">
+            <label>Title</label>
+            <input type="text" name="title" value="Sunday Service" required>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Date *</label>
+              <input type="date" name="service_date" required>
+            </div>
+            <div class="form-group">
+              <label>Start time</label>
+              <input type="text" name="start_time" placeholder="e.g. 10:00 AM">
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Notes (visible to everyone who can see this plan)</label>
+            <textarea name="notes" rows="2" placeholder="e.g. Communion Sunday · Dress code · Special guest"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" onclick="closeModal('newPlanModal')">Cancel</button>
+          <button type="submit" class="btn btn-gold">Create</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+{% else %}
+
+  {% if my_plans %}
+  <p style="color:var(--slate);font-size:0.9rem;margin-bottom:16px;">You're scheduled to serve in the following. Open one to see the full order of service.</p>
+  {% for p in my_plans %}
+  <a href="{{ url_for('service.view', plan_id=p.id) }}" class="card mb-2" style="display:block;text-decoration:none;color:inherit;border-left:5px solid #dc2626;">
+    <div class="card-header">
+      <div>
+        <div class="card-title">{{ p.title }}</div>
+        <div style="color:var(--slate);font-size:0.85rem;">{{ p.service_date|pretty_date }}{% if p.start_time %} · {{ p.start_time }}{% endif %}</div>
+      </div>
+      <span class="btn btn-sm btn-outline">View full order →</span>
+    </div>
+    <div class="card-body">
+      <div style="font-size:0.75rem;text-transform:uppercase;letter-spacing:.5px;color:var(--slate);margin-bottom:6px;">Your part{{ '' if p.parts|length == 1 else 's' }}</div>
+      {% for part in p.parts %}
+      <div style="font-weight:800;color:#b91c1c;">{{ part.part }}{% if part.item_time %} <span style="font-weight:500;color:var(--slate);">· {{ part.item_time }}</span>{% endif %}</div>
+      {% endfor %}
+    </div>
+  </a>
+  {% endfor %}
+  {% else %}
+  <div class="card">
+    <div class="card-body" style="text-align:center;padding:48px;">
+      <div style="font-size:2.5rem;margin-bottom:12px;">🗓️</div>
+      <h3 style="margin-bottom:8px;">You're not scheduled to serve right now</h3>
+      <p style="color:var(--slate);">When you're given a part in an order of service, it will appear here with your part highlighted.</p>
+    </div>
+  </div>
+  {% endif %}
+
+{% endif %}
+{% endblock %}

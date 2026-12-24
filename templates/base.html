@@ -39,6 +39,11 @@
     <a href="{{ url_for('events') }}" class="nav-link {% if request.endpoint in ['events','event_detail'] %}active{% endif %}">
       <span class="nav-icon">📅</span> <span>Events</span>
     </a>
+    {% if has_service_access() %}
+    <a href="{{ url_for('service.index') }}" class="nav-link {% if request.endpoint and request.endpoint.startswith('service.') %}active{% endif %}">
+      <span class="nav-icon">🗓️</span> <span>Order of Service</span>
+    </a>
+    {% endif %}
     {% if is_events_admin() %}
     <a href="{{ url_for('qa_dashboard') }}" class="nav-link {% if 'qa' in request.endpoint %}active{% endif %}">
       <span class="nav-icon">💬</span> <span>Live Q&A</span>

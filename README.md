@@ -262,3 +262,15 @@ TEST_DATABASE_URL=postgresql://user@localhost/champions_test python3 -m unittest
 
 That database is wiped at the start of each run, and the tests refuse to start
 if the name doesn't contain "test", so they can't touch real data.
+
+## Order of Service
+
+Events admins (and super admins) build an order of service under **Order of
+Service**: add a service, add its parts (time, title, details), assign people,
+then **Publish**. Only published plans are visible, and only to the people
+assigned to at least one part: they see the whole plan with their own parts
+in bold red, and the menu item appears only for them. Duplicate a plan to
+reuse last week's order. A person is matched through the member record
+linked to their login, so a member shown as "no login" in the editor must
+first be linked by a super admin (Accounts & Roles). The code lives in
+`blueprints/service.py`; tests are in `tests/test_order_of_service.py`.

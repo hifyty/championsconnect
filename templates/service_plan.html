@@ -1,0 +1,272 @@
+{% extends 'base.html' %}
+{% block title %}{{ plan.title }} · Order of Service{% endblock %}
+{% block page_title %}Order of Service{% endblock %}
+
+{% block topbar_actions %}
+<a href="{{ url_for('service.index') }}" class="btn btn-outline">← All services</a>
+<button class="btn btn-outline" onclick="window.print()">🖨️ Print</button>
+{% endblock %}
+
+{% block content %}
+<style>
+  .os-item { display:grid; grid-template-columns:96px 1fr; gap:14px; padding:14px 18px; border-bottom:1px solid #f1f1f1; border-left:5px solid transparent; }
+  .os-time { color:var(--slate); font-size:0.85rem; font-weight:600; padding-top:2px; }
+  .os-title { font-weight:700; color:var(--navy); font-size:1rem; }
+  .os-details { color:var(--slate); font-size:0.88rem; margin-top:3px; white-space:pre-line; }
+  .os-people { margin-top:6px; font-size:0.88rem; display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .person { background:#f1f5f9; border-radius:999px; padding:2px 10px; color:var(--navy); }
+  .person.me { background:#dc2626; color:#fff; font-weight:800; }
+  .label-chip { color:var(--slate); font-style:italic; }
+
+  /* the viewer's OWN part(s): bold + red, with a badge */
+  .os-item.mine { background:#fef2f2; border-left-color:#dc2626; }
+  .os-item.mine .os-title { color:#b91c1c; font-weight:800; }
+  .os-item.mine .os-time { color:#b91c1c; }
+  .you-badge { background:#dc2626; color:#fff; font-size:0.68rem; font-weight:800; letter-spacing:.5px; padding:2px 8px; border-radius:999px; margin-left:8px; vertical-align:middle; }
+
+  .os-banner { background:#fef2f2; border:1px solid #fecaca; border-left:5px solid #dc2626; border-radius:10px; padding:12px 16px; margin-bottom:16px; color:#991b1b; }
+  .os-banner a { color:#991b1b; font-weight:800; }
+  .os-draft { background:#fffbeb; border:1px solid #fde68a; border-radius:10px; padding:10px 14px; margin-bottom:16px; color:#92400e; font-size:0.88rem; }
+  .os-admin-actions { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  .os-item-actions { display:flex; gap:4px; margin-top:8px; flex-wrap:wrap; }
+  .nologin { background:#fef3c7; color:#92400e; border-radius:6px; font-size:0.68rem; font-weight:700; padding:1px 6px; }
+  .pick-box { max-height:200px; overflow-y:auto; border:1.5px solid #dde3ec; border-radius:10px; padding:6px 10px; background:#fff; }
+  .pick { display:flex; align-items:center; gap:8px; padding:4px 0; font-size:0.9rem; cursor:pointer; text-transform:none; letter-spacing:0; font-weight:500; margin:0; }
+  .pick input { width:auto; }
+  @media (max-width:600px) { .os-item { grid-template-columns:1fr; gap:4px; } }
+  @media print {
+    aside, .topbar, .bottom-nav, .flash-container, .os-admin { display:none !important; }
+    .main-content { margin-left:0 !important; }
+    .os-item.mine, .person.me, .you-badge { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  }
+</style>
+
+{% if admin and not plan.is_published %}
+<div class="os-draft os-admin">📝 <strong>Draft</strong> — only events admins can see this. Add the parts and people, then press <strong>Publish</strong> to show it to the people you've assigned.</div>
+{% endif %}
+
+{% if my_parts %}
+<div class="os-banner">
+  👉 <strong>You're serving:</strong>
+  {% for it in my_parts %}<a href="#item-{{ it.id }}">{{ it.title }}{% if it.item_time %} ({{ it.item_time }}){% endif %}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+</div>
+{% endif %}
+
+<div class="card mb-2">
+  <div class="card-body">
+    <div style="font-family:'Playfair Display',serif;font-size:1.5rem;color:var(--navy);font-weight:700;">{{ plan.title }}</div>
+    <div style="color:var(--slate);margin-top:2px;">{{ plan.service_date|pretty_date }}{% if plan.start_time %} · {{ plan.start_time }}{% endif %}
+      {% if admin %}{% if plan.is_published %}<span class="badge badge-active" style="margin-left:8px;">Published</span>{% else %}<span class="badge badge-inactive" style="margin-left:8px;">Draft</span>{% endif %}{% endif %}
+    </div>
+    {% if plan.notes %}<div style="margin-top:10px;white-space:pre-line;">{{ plan.notes }}</div>{% endif %}
+
+    {% if admin %}
+    <div class="os-admin-actions os-admin">
+      {% if plan.is_published %}
+      <form method="POST" action="{{ url_for('service.unpublish', plan_id=plan.id) }}" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-sm btn-outline">Unpublish</button>
+      </form>
+      {% else %}
+      <form method="POST" action="{{ url_for('service.publish', plan_id=plan.id) }}" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-sm btn-gold">Publish</button>
+      </form>
+      {% endif %}
+      <button class="btn btn-sm btn-outline" onclick="openModal('planModal')">Edit details</button>
+      <button class="btn btn-sm btn-outline" onclick="openModal('copyModal')">Duplicate to a new date</button>
+      <form method="POST" action="{{ url_for('service.delete_plan', plan_id=plan.id) }}" style="display:inline;" onsubmit="return confirm('Delete this whole order of service?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-sm btn-danger">Delete</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div class="card-title">Order of service</div>
+    {% if admin %}<button class="btn btn-sm btn-gold os-admin" onclick="openItemModal()">+ Add part</button>{% endif %}
+  </div>
+  <div class="card-body" style="padding:0;">
+    {% if items %}
+    {% for it in items %}
+    <div class="os-item{% if it.is_mine %} mine{% endif %}" id="item-{{ it.id }}" data-mine="{{ 1 if it.is_mine else 0 }}">
+      <div class="os-time">{{ it.item_time or '' }}</div>
+      <div>
+        <div class="os-title">{{ it.title }}{% if it.is_mine %}<span class="you-badge">YOUR PART</span>{% endif %}</div>
+        {% if it.details %}<div class="os-details">{{ it.details }}</div>{% endif %}
+        {% if it.people or it.assignee_text %}
+        <div class="os-people">
+          {% for p in it.people %}
+          <span class="person{% if p.is_me %} me{% endif %}">{{ p.first_name }} {{ p.last_name }}{% if p.is_me %} (you){% endif %}{% if admin and not p.user_id %} <span class="nologin" title="No login is linked to this person, so they can't see this plan. A super admin can link them in Accounts &amp; Roles.">no login</span>{% endif %}</span>
+          {% endfor %}
+          {% if it.assignee_text %}<span class="label-chip">{{ it.assignee_text }}</span>{% endif %}
+        </div>
+        {% endif %}
+
+        {% if admin %}
+        <div class="os-item-actions os-admin">
+          <form method="POST" action="{{ url_for('service.move_item', plan_id=plan.id, item_id=it.id) }}" style="display:inline;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="direction" value="up">
+            <button class="btn btn-xs btn-outline" title="Move up" {% if loop.first %}disabled{% endif %}>↑</button>
+          </form>
+          <form method="POST" action="{{ url_for('service.move_item', plan_id=plan.id, item_id=it.id) }}" style="display:inline;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="direction" value="down">
+            <button class="btn btn-xs btn-outline" title="Move down" {% if loop.last %}disabled{% endif %}>↓</button>
+          </form>
+          <button class="btn btn-xs btn-outline" type="button"
+                  data-action="{{ url_for('service.edit_item', plan_id=plan.id, item_id=it.id) }}"
+                  data-time="{{ it.item_time or '' }}" data-title="{{ it.title }}" data-details="{{ it.details or '' }}"
+                  data-label="{{ it.assignee_text or '' }}" data-people="{{ it.people|map(attribute='member_id')|join(',') }}"
+                  onclick="openItemModal(this)">Edit</button>
+          <form method="POST" action="{{ url_for('service.delete_item', plan_id=plan.id, item_id=it.id) }}" style="display:inline;" onsubmit="return confirm('Remove this part?');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-xs btn-danger">Remove</button>
+          </form>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+    {% else %}
+    <div class="empty-state" style="padding:28px;"><p>No parts added yet.{% if admin %} Tap “+ Add part” to begin.{% endif %}</p></div>
+    {% endif %}
+  </div>
+</div>
+
+{% if admin %}
+<!-- ADD / EDIT PART -->
+<div class="modal-overlay" id="itemModal">
+  <div class="modal" style="max-width:560px;">
+    <div class="modal-header">
+      <div class="modal-title" id="itemModalTitle">Add part</div>
+      <button class="modal-close" onclick="closeModal('itemModal')">✕</button>
+    </div>
+    <form method="POST" id="itemForm" action="{{ url_for('service.add_item', plan_id=plan.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-body">
+        <div class="form-row">
+          <div class="form-group">
+            <label>Time</label>
+            <input type="text" name="item_time" placeholder="e.g. 10:25 AM">
+          </div>
+          <div class="form-group" style="flex:2;">
+            <label>Part *</label>
+            <input type="text" name="title" placeholder="e.g. Opening prayer, Offering, Sermon" required>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Details (optional)</label>
+          <textarea name="details" rows="2" placeholder="Song titles, scripture reading, instructions…"></textarea>
+        </div>
+        <div class="form-group">
+          <label>Who's taking it (choose from church members)</label>
+          <input type="text" id="pickFilter" placeholder="Search people…" oninput="filterPick()" style="margin-bottom:6px;">
+          <div class="pick-box" id="pickBox">
+            {% for m in all_members %}
+            <label class="pick" data-name="{{ (m.first_name ~ ' ' ~ m.last_name)|lower }}">
+              <input type="checkbox" name="member_ids" value="{{ m.id }}">
+              <span>{{ m.first_name }} {{ m.last_name }}{% if not m.user_id %} <span class="nologin" title="No login linked: they won't be able to see this plan until a super admin links their account.">no login</span>{% endif %}</span>
+            </label>
+            {% endfor %}
+          </div>
+          <small style="color:var(--slate);">Only people with a login can see the plan. “no login” people need a super admin to link their account first.</small>
+        </div>
+        <div class="form-group">
+          <label>Or a name / group not in the list (optional)</label>
+          <input type="text" name="assignee_text" placeholder="e.g. Guest minister, Choir, Ushers">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" onclick="closeModal('itemModal')">Cancel</button>
+        <button type="submit" class="btn btn-gold">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- EDIT DETAILS -->
+<div class="modal-overlay" id="planModal">
+  <div class="modal" style="max-width:480px;">
+    <div class="modal-header">
+      <div class="modal-title">Edit details</div>
+      <button class="modal-close" onclick="closeModal('planModal')">✕</button>
+    </div>
+    <form method="POST" action="{{ url_for('service.edit_plan', plan_id=plan.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-body">
+        <div class="form-group"><label>Title</label><input type="text" name="title" value="{{ plan.title }}" required></div>
+        <div class="form-row">
+          <div class="form-group"><label>Date *</label><input type="date" name="service_date" value="{{ plan.service_date }}" required></div>
+          <div class="form-group"><label>Start time</label><input type="text" name="start_time" value="{{ plan.start_time or '' }}"></div>
+        </div>
+        <div class="form-group"><label>Notes</label><textarea name="notes" rows="3">{{ plan.notes or '' }}</textarea></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" onclick="closeModal('planModal')">Cancel</button>
+        <button type="submit" class="btn btn-gold">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- DUPLICATE -->
+<div class="modal-overlay" id="copyModal">
+  <div class="modal" style="max-width:440px;">
+    <div class="modal-header">
+      <div class="modal-title">Duplicate to a new date</div>
+      <button class="modal-close" onclick="closeModal('copyModal')">✕</button>
+    </div>
+    <form method="POST" action="{{ url_for('service.copy_plan', plan_id=plan.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-body">
+        <p style="color:var(--slate);font-size:0.9rem;margin-bottom:12px;">Copies every part and who's assigned. The copy starts as a draft so you can change people before publishing.</p>
+        <div class="form-group"><label>New date *</label><input type="date" name="service_date" required></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" onclick="closeModal('copyModal')">Cancel</button>
+        <button type="submit" class="btn btn-gold">Duplicate</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if admin %}
+<script>
+  var ADD_URL = "{{ url_for('service.add_item', plan_id=plan.id) }}";
+  function filterPick() {
+    var q = document.getElementById('pickFilter').value.trim().toLowerCase();
+    document.querySelectorAll('#pickBox .pick').forEach(function (el) {
+      el.style.display = el.dataset.name.indexOf(q) === -1 ? 'none' : 'flex';
+    });
+  }
+  function openItemModal(btn) {
+    var f = document.getElementById('itemForm');
+    var checks = f.querySelectorAll('input[name="member_ids"]');
+    if (btn) {
+      f.action = btn.dataset.action;
+      document.getElementById('itemModalTitle').textContent = 'Edit part';
+      f.elements['item_time'].value = btn.dataset.time || '';
+      f.elements['title'].value = btn.dataset.title || '';
+      f.elements['details'].value = btn.dataset.details || '';
+      f.elements['assignee_text'].value = btn.dataset.label || '';
+      var ids = (btn.dataset.people || '').split(',').filter(Boolean);
+      checks.forEach(function (c) { c.checked = ids.indexOf(c.value) !== -1; });
+    } else {
+      f.action = ADD_URL;
+      document.getElementById('itemModalTitle').textContent = 'Add part';
+      f.reset();
+      checks.forEach(function (c) { c.checked = false; });
+    }
+    document.getElementById('pickFilter').value = '';
+    filterPick();
+    openModal('itemModal');
+  }
+</script>
+{% endif %}
+{% endblock %}

@@ -99,7 +99,7 @@
     <div class="card">
       <div class="card-header">
         <div class="card-title">📋 My Upcoming Duties</div>
-        <a href="{{ url_for('roster') }}" class="btn btn-sm btn-outline">Full Roster</a>
+        {% if is_choir_viewer() %}<a href="{{ url_for('roster') }}" class="btn btn-sm btn-outline">Full Roster</a>{% endif %}
       </div>
       <div class="card-body" style="padding:0;">
         {% if upcoming_duties %}
@@ -299,7 +299,7 @@
       Your account (<strong>{{ user.email }}</strong>) isn't linked to a member record yet.<br>
       Ask an admin to add your email to your member profile.
     </p>
-    <a href="{{ url_for('members') }}" class="btn btn-gold">View Member Directory</a>
+    {% if session.get('role') in ['super_admin','admin','finance_admin','finance','choir_admin'] %}<a href="{{ url_for('members') }}" class="btn btn-gold">View Member Directory</a>{% endif %}
   </div>
 </div>
 {% endif %}

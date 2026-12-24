@@ -231,6 +231,8 @@ def _exec_script(db, sql):
 # the way one dropped line in this file once broke every login page.
 from blueprints.giving import giving_bp
 app.register_blueprint(giving_bp)
+from blueprints.service import service_bp   # Order of Service
+app.register_blueprint(service_bp)
 csrf.exempt(app.view_functions['giving.give_webhook'])  # Stripe server-to-server call, no session/form
 
 def hash_password(password):
@@ -1115,6 +1117,36 @@ def init_db():
         );
     """)
 
+    # Order of Service tables (see blueprints/service.py)
+    _exec_script(db, """
+        CREATE TABLE IF NOT EXISTS service_plans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            service_date TEXT NOT NULL,
+            title TEXT NOT NULL,
+            start_time TEXT,
+            notes TEXT,
+            is_published INTEGER DEFAULT 0,
+            created_by INTEGER REFERENCES users(id),
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS service_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            plan_id INTEGER NOT NULL REFERENCES service_plans(id) ON DELETE CASCADE,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            item_time TEXT,
+            title TEXT NOT NULL,
+            details TEXT,
+            assignee_text TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS service_assignments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            item_id INTEGER NOT NULL REFERENCES service_items(id) ON DELETE CASCADE,
+            member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+            UNIQUE(item_id, member_id)
+        );
+    """)
     # Migration: seed a starter set of FAQ bot entries if the table is empty.
     # Admins can add/edit/remove these from Contact Page FAQs in the sidebar.
     try:
@@ -1655,6 +1687,10 @@ def dashboard():
             "SELECT id FROM choir_members WHERE member_id=? AND is_active=1",
             [my_member['id']], one=True) is not None if my_member else False
 
+        # Parts this member is serving in (published orders of service only)
+        from blueprints.service import upcoming_parts
+        my_service_parts = upcoming_parts(my_member['id']) if my_member else []
+
         # First-login welcome flag
         # sqlite3.Row has no .get() -- calling it here crashed every member's
         # dashboard load (AttributeError). Use dict() so a missing/None value
@@ -1673,6 +1709,7 @@ def dashboard():
             pinned_news=pinned_news, daily_verse=daily_verse,
             my_fellowship=my_fellowship,
         pending_fellowship_req=pending_fellowship_req, is_choir=is_choir,
+            my_service_parts=my_service_parts,
             total_donations=0, upcoming_duties=[], recent_donations=[], member_breakdown=[])
 
 
