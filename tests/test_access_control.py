@@ -3,14 +3,24 @@
 Run from the project folder:
     python3 -m unittest discover -s tests -v
 
-Safe by design: it forces a throwaway SQLite database and ignores any
-DATABASE_URL, so it can never touch real church data.
+Safe by design: by default it uses a throwaway SQLite database and ignores
+any DATABASE_URL, so it can never touch real church data.
+
+To also check Postgres, point TEST_DATABASE_URL at a DISPOSABLE database whose
+name contains "test" (it is wiped at the start of the run), e.g.
+    TEST_DATABASE_URL=postgresql://user@localhost/champions_test python3 -m unittest discover -s tests
 """
 import os, sys, tempfile, unittest, warnings
 from urllib.parse import urlparse
 
 # --- must happen BEFORE the app is imported ---
-os.environ.pop('DATABASE_URL', None)
+_pg = os.environ.get('TEST_DATABASE_URL')
+if _pg:
+    if 'test' not in urlparse(_pg).path.lower():
+        raise SystemExit('Refusing to run: TEST_DATABASE_URL must be a throwaway database with "test" in its name.')
+    os.environ['DATABASE_URL'] = _pg
+else:
+    os.environ.pop('DATABASE_URL', None)
 _tmp = tempfile.mkdtemp()
 os.environ['DATABASE_PATH'] = os.path.join(_tmp, 'test.db')
 os.environ.setdefault('SECRET_KEY', 'test-only')
@@ -44,6 +54,13 @@ def _build_fixture():
     if _FIXTURE:
         return _FIXTURE
     cls = type('F', (), {})
+    if m.USE_POSTGRES:                       # disposable test DB only (name checked above)
+        conn = m._raw_connect()
+        cur = conn.cursor()
+        cur.execute('DROP SCHEMA public CASCADE')
+        cur.execute('CREATE SCHEMA public')
+        conn.commit()
+        conn.close()
     m.init_db()
     if True:
         with m.app.app_context():
@@ -113,6 +130,7 @@ class PageAccess(Base):
         '/admin/users':      (SUPER, False),
         '/children':         (SUPER | {'children_admin'}, False),
         '/members':          (FIN | {'choir_admin'}, False),
+        '/qa':               (SUPER | {'events_admin'}, False),
     }
 
     def test_page_matrix(self):
@@ -161,6 +179,8 @@ class ActionAccess(Base):
         ('/finance/import', {}, FIN),
         ('/admin/reset-password/1', {'new_password': 'hacked123'}, SUPER),
         ('/social/refresh', {}, SUPER),
+        ('/qa/create',     {'title': 'T'}, SUPER | {'events_admin'}),
+        ('/qa/1/close',    {}, SUPER | {'events_admin'}),
         ('/settings/sms',  {}, SUPER),
     ]
 
@@ -183,6 +203,20 @@ class ActionAccess(Base):
         self.client('member_u').post(f'/events/{self.event_id}/delete')
         self.assertEqual(self.count('events', f'id={self.event_id}'), 1)
 
+    def test_qa_manage_page_is_for_events_admins(self):
+        for r in ALL_ROLES:
+            with self.subTest(role=r):
+                resp = self.client(r + '_u').get('/qa/1/manage')      # session 1 may not exist; we only check the gate
+                self.assertEqual(is_blocked(resp), r not in (SUPER | {'events_admin'}), f'{r}: {resp.status_code}')
+
+    def test_only_events_admin_hosts_live_qa(self):
+        n = self.count('qa_sessions')
+        self.client('member_u').post('/qa/create', data={'title': 'Nope'})
+        self.client('content_admin_u').post('/qa/create', data={'title': 'Nope'})
+        self.assertEqual(self.count('qa_sessions'), n)
+        self.client('events_admin_u').post('/qa/create', data={'title': 'Sunday Q&A'})
+        self.assertEqual(self.count('qa_sessions'), n + 1)
+
     def test_choir_actions(self):
         mid = self.mid['member_u']
         d = {'member_id': mid, 'duty_type': 'Lead', 'scheduled_date': '2099-01-01', 'service_type': 'Sunday'}
@@ -200,7 +234,6 @@ class ActionAccess(Base):
 
     def test_only_super_admin_resets_passwords(self):
         target = self.uid['super_admin_u']
-        before = m.query_db("SELECT password_hash h FROM users WHERE id=?", [target], one=True) if False else None
         with m.app.app_context():
             before = m.query_db("SELECT password_hash h FROM users WHERE id=?", [target], one=True)['h']
         for r in ('member', 'choir_admin', 'finance_admin', 'events_admin', 'content_admin'):
@@ -247,17 +280,42 @@ class FellowshipIsolation(Base):
         self.assertEqual(self.count('fellowship_transfer_requests', f"id={rid} AND status='declined'"), 1)
 
 
+class PublicPages(Base):
+    def test_signed_out_visitors(self):
+        c = m.app.test_client()
+        for path in ('/login', '/forgot-password', '/ministries', '/ministries/children', '/ministries/zoe-young-adults',
+                     '/contact', '/privacy', '/calendar', '/updates', '/qa/join'):
+            with self.subTest(path=path):
+                self.assertEqual(c.get(path).status_code, 200)
+        self.assertEqual(c.get('/young-adults').status_code, 301)
+
+    def test_ministries_page_links_to_childrens_page(self):
+        h = m.app.test_client().get('/ministries').get_data(as_text=True)
+        self.assertIn('href="/ministries/children"', h)
+
+    def test_childrens_page_shows_tagged_events(self):
+        with m.app.app_context():
+            m.execute_db("INSERT INTO events (title,event_date,event_type) VALUES (?,?,?)",
+                         ['Kids Fun Day', '2099-05-05', "Children's Ministry"])
+        self.assertIn('Kids Fun Day', m.app.test_client().get('/ministries/children').get_data(as_text=True))
+
+
 class SidebarMatchesAccess(Base):
     def html(self, key, **kw):
         return self.client(key, **kw).get('/').get_data(as_text=True)
 
     def test_member_sidebar(self):
         h = self.html('member_u')
-        for shown in ('Community', 'Ministries', 'My Portal', 'Live Q', 'Events'):
+        for shown in ('Home', 'Community', 'Ministries', 'My Portal', 'Events'):
             self.assertIn(shown, h)
-        for hidden in ('Mass Email', 'Audit Log', 'Member Directory', 'QuickBooks', 'Accounts',
+        for hidden in ('Live Q', 'Mass Email', 'Audit Log', 'Member Directory', 'QuickBooks', 'Accounts',
                        'Choir Attendance', 'Check-In / Check-Out', 'Social Media Feeds', 'Church Settings'):
             self.assertNotIn(hidden, h, f'member must not see "{hidden}"')
+
+    def test_live_qa_menu_is_for_events_admins(self):
+        self.assertIn('Live Q', self.html('events_admin_u'))
+        self.assertIn('Live Q', self.html('super_admin_u'))
+        self.assertNotIn('Live Q', self.html('content_admin_u'))
 
     def test_super_admin_sidebar(self):
         h = self.html('super_admin_u')
@@ -293,7 +351,8 @@ class SecretsStayHidden(Base):
 
     def stored(self, sql):
         with m.app.app_context():
-            return m.query_db(sql, one=True)[0]
+            row = m.query_db(sql, one=True)
+            return next(iter(row.values())) if isinstance(row, dict) else row[0]
 
     def test_pages_do_not_contain_secrets(self):
         self.assertNotIn('TWILIO-SECRET-123', self.client('super_admin_u').get('/settings/sms').get_data(as_text=True))

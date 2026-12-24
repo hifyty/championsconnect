@@ -31,7 +31,7 @@
     <!-- MAIN — everyone -->
     <div class="nav-section-label">Main</div>
     <a href="{{ url_for('dashboard') }}" class="nav-link {% if request.endpoint=='dashboard' %}active{% endif %}">
-      <span class="nav-icon">📊</span> <span>Dashboard</span>
+      <span class="nav-icon">📊</span> <span>Home</span>
     </a>
     <a href="{{ url_for('news') }}" class="nav-link {% if request.endpoint in ['news','news_post_detail'] %}active{% endif %}">
       <span class="nav-icon">📰</span> <span>News & Blog</span>
@@ -39,9 +39,11 @@
     <a href="{{ url_for('events') }}" class="nav-link {% if request.endpoint in ['events','event_detail'] %}active{% endif %}">
       <span class="nav-icon">📅</span> <span>Events</span>
     </a>
+    {% if is_events_admin() %}
     <a href="{{ url_for('qa_dashboard') }}" class="nav-link {% if 'qa' in request.endpoint %}active{% endif %}">
       <span class="nav-icon">💬</span> <span>Live Q&A</span>
     </a>
+    {% endif %}
     <a href="{{ url_for('contact_page') }}" class="nav-link {% if request.endpoint=='contact_page' %}active{% endif %}">
       <span class="nav-icon">📞</span> <span>Contact Us</span>
     </a>

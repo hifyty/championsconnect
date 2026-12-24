@@ -3886,7 +3886,7 @@ def gen_join_code():
 # ── HOST: session management (any logged-in member) ──
 
 @app.route('/qa')
-@login_required
+@events_required
 def qa_dashboard():
     my_sessions = query_db("""SELECT qs.*,
         (SELECT COUNT(*) FROM qa_questions WHERE session_id=qs.id) as q_count
@@ -3902,7 +3902,7 @@ def qa_dashboard():
         my_sessions=my_sessions, all_sessions=all_sessions)
 
 @app.route('/qa/create', methods=['POST'])
-@login_required
+@events_required
 def qa_create():
     title    = request.form.get('title','').strip()
     if not title:
@@ -3919,7 +3919,7 @@ def qa_create():
     return redirect(url_for('qa_dashboard'))
 
 @app.route('/qa/<int:session_id>/close', methods=['POST'])
-@login_required
+@events_required
 def qa_close(session_id):
     s = query_db("SELECT * FROM qa_sessions WHERE id=?", [session_id], one=True)
     if not s or (s['created_by'] != session.get('user_id') and not is_super_admin()):
@@ -3930,7 +3930,7 @@ def qa_close(session_id):
     return redirect(url_for('qa_dashboard'))
 
 @app.route('/qa/<int:session_id>/reopen', methods=['POST'])
-@login_required
+@events_required
 def qa_reopen(session_id):
     s = query_db("SELECT * FROM qa_sessions WHERE id=?", [session_id], one=True)
     if not s or (s['created_by'] != session.get('user_id') and not is_super_admin()):
@@ -3941,7 +3941,7 @@ def qa_reopen(session_id):
     return redirect(url_for('qa_dashboard'))
 
 @app.route('/qa/<int:session_id>/delete', methods=['POST'])
-@login_required
+@events_required
 def qa_delete(session_id):
     s = query_db("SELECT * FROM qa_sessions WHERE id=?", [session_id], one=True)
     if not s or (s['created_by'] != session.get('user_id') and not is_super_admin()):
@@ -3952,7 +3952,7 @@ def qa_delete(session_id):
     return redirect(url_for('qa_dashboard'))
 
 @app.route('/qa/<int:session_id>/manage')
-@login_required
+@events_required
 def qa_manage(session_id):
     """Host moderation view — approve, hide, feature, mark answered"""
     qa_s = query_db("SELECT * FROM qa_sessions WHERE id=?", [session_id], one=True)
@@ -3968,7 +3968,7 @@ def qa_manage(session_id):
 
 @app.route('/qa/question/<int:q_id>/action', methods=['POST'])
 @csrf.exempt  # called via fetch() from the moderator dashboard, not a <form>
-@login_required
+@events_required
 def qa_question_action(q_id):
     action = request.form.get('action')
     q = query_db("SELECT qq.*,qs.created_by FROM qa_questions qq JOIN qa_sessions qs ON qq.session_id=qs.id WHERE qq.id=?", [q_id], one=True)
@@ -4715,6 +4715,23 @@ def prayer_band_page():
         "SELECT * FROM news_posts WHERE category='prayerband' AND is_published=1 ORDER BY created_at DESC LIMIT 5")
     settings = get_church_settings()
     return render_template('ministry_prayer_band.html', upcoming=upcoming, posts=posts,
+                            settings=settings,
+                            is_logged_in=('user_id' in session))
+
+
+@app.route('/ministries/children')
+def children_ministry_page():
+    """Public: Children's Ministry page -- same pattern as /ministries/zoe-young-adults.
+    Admins tag an event "Children's Ministry" in Event Type, or a news post
+    'children' in its category, and it shows up here automatically.
+    (Check-in / check-out itself is the staff-only tool under /children.)"""
+    upcoming = query_db(
+        "SELECT * FROM events WHERE event_type=? AND event_date>=date('now') ORDER BY event_date ASC LIMIT 5",
+        ["Children's Ministry"])
+    posts = query_db(
+        "SELECT * FROM news_posts WHERE category='children' AND is_published=1 ORDER BY created_at DESC LIMIT 5")
+    settings = get_church_settings()
+    return render_template('ministry_children.html', upcoming=upcoming, posts=posts,
                             settings=settings,
                             is_logged_in=('user_id' in session))
 

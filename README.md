@@ -252,3 +252,13 @@ python3 -m unittest discover -s tests -v
 it can and can't reach, and that the sidebar matches. It always uses a
 throwaway database and ignores `DATABASE_URL`, so it never touches real data.
 Run it before every deploy that touches roles, routes or the sidebar.
+
+To also check Postgres, create a disposable database with "test" in its name
+and run the same command with `TEST_DATABASE_URL` set, for example:
+
+```bash
+TEST_DATABASE_URL=postgresql://user@localhost/champions_test python3 -m unittest discover -s tests
+```
+
+That database is wiped at the start of each run, and the tests refuse to start
+if the name doesn't contain "test", so they can't touch real data.
