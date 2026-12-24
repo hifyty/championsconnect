@@ -1225,7 +1225,7 @@ def is_choir_admin():    return session.get('role') in ('super_admin','admin','c
 def is_content_admin():  return session.get('role') in ('super_admin','admin','content_admin')
 def is_events_admin():   return session.get('role') in ('super_admin','admin','events_admin')
 def is_children_admin(): return session.get('role') in ('super_admin','admin','children_admin')
-def is_comms_admin():    return session.get('role') in ('super_admin','admin','finance_admin','finance')  # mass email / SMS
+def is_comms_admin():    return session.get('role') in ('super_admin','admin','events_admin')  # mass email / SMS (events admin, not finance)
 def is_choir_viewer():   return is_choir_admin() or bool(session.get('is_choir_member'))
 
 def is_fellowship_admin():
@@ -1382,7 +1382,7 @@ def children_required(f):
     return decorated
 
 def comms_required(f):
-    """Mass email / SMS: super admin and finance admin."""
+    """Mass email / SMS: super admin and events admin."""
     @wraps(f)
     def decorated(*args, **kwargs):
         if 'user_id' not in session: return redirect(url_for('login'))
@@ -1863,10 +1863,13 @@ def email_blast():
 @app.route('/email/settings', methods=['POST'])
 @comms_required
 def save_email_settings():
+    # The password box is never pre-filled, so a blank box means "keep the saved one".
+    current = query_db("SELECT smtp_password FROM email_settings WHERE id=1", one=True)
+    new_pw  = request.form.get('smtp_password') or (current['smtp_password'] if current else None)
     execute_db("""UPDATE email_settings SET smtp_host=?,smtp_port=?,smtp_user=?,smtp_password=?,
         sender_name=?,updated_at=CURRENT_TIMESTAMP WHERE id=1""", (
         request.form.get('smtp_host','smtp.gmail.com'), int(request.form.get('smtp_port',587)),
-        request.form.get('smtp_user'), request.form.get('smtp_password'),
+        request.form.get('smtp_user'), new_pw,
         request.form.get('sender_name','Champions Connect')))
     flash('Email settings saved! ✅','success'); return redirect(url_for('email_blast'))
 
@@ -3057,11 +3060,14 @@ def send_reminder_now():
 @comms_required
 def sms_settings_page():
     if request.method == 'POST':
+        # The token is never sent back to the browser, so blank = keep the saved one.
+        current = query_db("SELECT twilio_auth_token FROM sms_settings WHERE id=1", one=True)
+        new_token = request.form.get('twilio_auth_token') or (current['twilio_auth_token'] if current else None)
         execute_db("""UPDATE sms_settings SET
             twilio_account_sid=?, twilio_auth_token=?, twilio_phone_number=?,
             is_enabled=?, updated_at=CURRENT_TIMESTAMP WHERE id=1""", (
             request.form.get('twilio_account_sid'),
-            request.form.get('twilio_auth_token'),
+            new_token,
             request.form.get('twilio_phone_number'),
             1 if request.form.get('is_enabled') else 0))
         flash('SMS settings saved! ✅', 'success')

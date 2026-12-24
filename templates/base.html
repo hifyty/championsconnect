@@ -111,8 +111,8 @@
     </a>
     {% endif %}
 
-    <!-- COMMUNICATIONS — finance + super admin -->
-    {% if session.get('role') in ['super_admin','admin','finance_admin','finance'] %}
+    <!-- COMMUNICATIONS — events admin + super admin -->
+    {% if is_comms_admin() %}
     <div class="nav-section-label">📧 Communications</div>
     <a href="{{ url_for('email_blast') }}" class="nav-link {% if request.endpoint=='email_blast' %}active{% endif %}">
       <span class="nav-icon">📧</span> <span>Mass Email</span>

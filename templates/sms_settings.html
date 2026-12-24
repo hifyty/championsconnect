@@ -53,8 +53,8 @@
         <div class="form-group">
           <label>Auth Token</label>
           <input type="password" name="twilio_auth_token"
-                 value="{{ settings.twilio_auth_token or '' }}"
-                 placeholder="Your Twilio auth token">
+                 autocomplete="new-password"
+                 placeholder="{{ 'Saved - leave blank to keep it' if settings and settings.twilio_auth_token else 'Your Twilio auth token' }}">
         </div>
         <div class="form-group">
           <label>Twilio Phone Number</label>
@@ -78,13 +78,13 @@
   <div class="card mt-2">
     <div class="card-header">
       <div class="card-title">📱 Members with Phone Numbers</div>
-      <a href="{{ url_for('members') }}" class="btn btn-sm btn-outline">Manage Members</a>
+      {% if session.get('role') in ['super_admin','admin','finance_admin','finance','choir_admin'] %}<a href="{{ url_for('members') }}" class="btn btn-sm btn-outline">Manage Members</a>{% endif %}
     </div>
     <div class="card-body">
       {% set members_with_phone = namespace(count=0) %}
       <p style="color:var(--slate);font-size:0.875rem;">
         Make sure active members have their phone numbers saved in their profile so SMS reminders reach them.
-        Go to <a href="{{ url_for('members') }}" style="color:var(--navy);font-weight:700;">Member Directory</a> to update any missing numbers.
+        {% if session.get('role') in ['super_admin','admin','finance_admin','finance','choir_admin'] %}Go to <a href="{{ url_for('members') }}" style="color:var(--navy);font-weight:700;">Member Directory</a> to update any missing numbers.{% else %}Ask a super admin to update any missing numbers in the Member Directory.{% endif %}
       </p>
     </div>
   </div>

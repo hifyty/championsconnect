@@ -24,6 +24,7 @@ m.limiter.enabled = False
 
 SUPER = {'super_admin', 'admin'}                       # 'admin' = legacy name
 FIN   = SUPER | {'finance_admin', 'finance'}
+COMMS = SUPER | {'events_admin'}                       # mass email + SMS: events admin, NOT finance
 CHOIR = SUPER | {'choir_admin'}
 ALL_ROLES = ['member', 'super_admin', 'admin', 'finance_admin', 'finance', 'choir_admin',
              'content_admin', 'events_admin', 'children_admin']
@@ -106,7 +107,8 @@ class PageAccess(Base):
         '/export/roster':    (CHOIR, False),
         '/export/members':   (FIN,   False),
         '/export/donations': (FIN,   False),
-        '/email':            (FIN,   False),
+        '/email':            (COMMS, False),
+        '/settings/sms':     (COMMS, False),
         '/quickbooks':       (FIN,   False),
         '/admin/users':      (SUPER, False),
         '/children':         (SUPER | {'children_admin'}, False),
@@ -150,14 +152,16 @@ class ActionAccess(Base):
         ('/roster/add',    {'member_id': 1, 'duty_type': 'Lead', 'scheduled_date': '2099-01-01', 'service_type': 'Sunday'}, CHOIR),
         ('/songs/add',     {'title': 'X'}, CHOIR),
         ('/attendance/service/record', {'service_date': '2099-01-01'}, CHOIR),
-        ('/email/member/1/toggle', {}, FIN),
-        ('/email/send',    {'subject': 's', 'body': 'b'}, FIN),
+        ('/email/member/1/toggle', {}, COMMS),
+        ('/email/send',    {'subject': 's', 'body': 'b'}, COMMS),
+        ('/email/settings', {'smtp_host': 'h', 'smtp_port': 587}, COMMS),
+        ('/finance/receipts/send-all', {}, FIN),
         ('/news/add',      {'title': 't', 'body': 'b'}, SUPER | {'content_admin'}),
         ('/finance/donate', {}, FIN),
         ('/finance/import', {}, FIN),
         ('/admin/reset-password/1', {'new_password': 'hacked123'}, SUPER),
         ('/social/refresh', {}, SUPER),
-        ('/settings/sms',  {}, FIN),
+        ('/settings/sms',  {}, COMMS),
     ]
 
     def test_blocked_for_everyone_else(self):
@@ -261,6 +265,14 @@ class SidebarMatchesAccess(Base):
                       'Social Media Feeds', 'Check-In / Check-Out', 'Community'):
             self.assertIn(shown, h)
 
+    def test_communications_menu_is_events_admin_not_finance(self):
+        for who, sees in (('events_admin_u', True), ('super_admin_u', True), ('finance_admin_u', False),
+                          ('choir_admin_u', False), ('member_u', False)):
+            h = self.html(who)
+            self.assertEqual('Mass Email' in h, sees, who)
+            self.assertEqual('SMS Settings' in h, sees, who)
+        self.assertIn('QuickBooks', self.html('finance_admin_u'))      # finance keeps its own tools
+
     def test_legacy_admin_role_sees_admin_section(self):
         self.assertIn('Audit Log', self.html('admin_u'))
 
@@ -273,3 +285,40 @@ class SidebarMatchesAccess(Base):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SecretsStayHidden(Base):
+    """Saved SMTP / Twilio secrets are never sent to the browser, and a blank
+    box on save keeps the saved value instead of wiping it."""
+    def setUp(self):
+        with m.app.app_context():
+            m.execute_db("UPDATE sms_settings SET twilio_auth_token='TWILIO-SECRET-123', twilio_account_sid='ACX' WHERE id=1")
+            m.execute_db("UPDATE email_settings SET smtp_user='login@smtp-brevo.com', smtp_password='SMTP-SECRET-123' WHERE id=1")
+
+    def stored(self, sql):
+        with m.app.app_context():
+            return list(m.query_db(sql, one=True).values())[0] if isinstance(m.query_db(sql, one=True), dict) \
+                else m.query_db(sql, one=True)[0]
+
+    def test_pages_do_not_contain_secrets(self):
+        for who in ('events_admin_u', 'super_admin_u'):
+            self.assertNotIn('TWILIO-SECRET-123', self.client(who).get('/settings/sms').get_data(as_text=True))
+            self.assertNotIn('SMTP-SECRET-123', self.client(who).get('/email').get_data(as_text=True))
+
+    def test_blank_password_keeps_saved_value(self):
+        c = self.client('events_admin_u')
+        c.post('/settings/sms', data={'twilio_account_sid': 'ACX', 'twilio_auth_token': '', 'twilio_phone_number': '+1'})
+        self.assertEqual(self.stored("SELECT twilio_auth_token FROM sms_settings WHERE id=1"), 'TWILIO-SECRET-123')
+        c.post('/email/settings', data={'smtp_host': 'smtp-relay.brevo.com', 'smtp_port': '587',
+                                         'smtp_user': 'login@smtp-brevo.com', 'smtp_password': '', 'sender_name': 'X'})
+        self.assertEqual(self.stored("SELECT smtp_password FROM email_settings WHERE id=1"), 'SMTP-SECRET-123')
+
+    def test_new_password_replaces_saved_value(self):
+        c = self.client('super_admin_u')
+        c.post('/email/settings', data={'smtp_host': 'h', 'smtp_port': '587', 'smtp_user': 'u@x.ca',
+                                         'smtp_password': 'NEW-KEY', 'sender_name': 'X'})
+        self.assertEqual(self.stored("SELECT smtp_password FROM email_settings WHERE id=1"), 'NEW-KEY')
+
+    def test_finance_cannot_change_them(self):
+        for path, data in (('/settings/sms', {'twilio_auth_token': 'EVIL'}), ('/email/settings', {'smtp_password': 'EVIL', 'smtp_port': '587'})):
+            self.assertTrue(is_blocked(self.client('finance_admin_u').post(path, data=data)))

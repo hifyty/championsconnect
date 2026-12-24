@@ -108,12 +108,12 @@
               </div>
             </div>
             <div class="form-group">
-              <label>Email (Gmail address)</label>
+              <label>SMTP Login (Gmail address, or Brevo SMTP login)</label>
               <input type="email" name="smtp_user" value="{{ settings.smtp_user if settings else '' }}" placeholder="yourchurch@gmail.com">
             </div>
             <div class="form-group">
-              <label>App Password</label>
-              <input type="password" name="smtp_password" placeholder="16-character app password">
+              <label>App Password / SMTP Key</label>
+              <input type="password" name="smtp_password" autocomplete="new-password" placeholder="{{ 'Saved - leave blank to keep it' if settings and settings.smtp_password else '16-character app password or SMTP key' }}">
             </div>
             <button type="submit" class="btn btn-primary">Save Settings</button>
           </form>
