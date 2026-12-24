@@ -4441,6 +4441,14 @@ def ministries_page():
 
 @app.route('/young-adults')
 def young_adults_page():
+    """Old URL for the Zoe page. Kept so existing links, bookmarks and shared
+    posts keep working -- permanently redirects to the page's new home inside
+    Ministries."""
+    return redirect(url_for('zoe_page'), code=301)
+
+
+@app.route('/ministries/zoe-young-adults')
+def zoe_page():
     """Public: Zoe Young Adults ministry page -- no login required, same
     reasoning as /contact. Admins tag a normal event 'Zoe Young Adults' in
     the Event Type field, or a news post 'zoe' in its category, and it
@@ -4457,7 +4465,7 @@ def young_adults_page():
 
 @app.route('/ministries/teenagers')
 def teenagers_page():
-    """Public: Teenagers' Ministry page -- same pattern as /young-adults.
+    """Public: Teenagers' Ministry page -- same pattern as /ministries/zoe-young-adults.
     Admins tag an event 'Teenagers\' Ministry' in Event Type, or a news
     post 'teens' in its category, and it shows up here automatically."""
     upcoming = query_db(
@@ -4473,7 +4481,7 @@ def teenagers_page():
 
 @app.route('/ministries/men-of-valour')
 def men_of_valour_page():
-    """Public: Men of Valour ministry page -- same pattern as /young-adults."""
+    """Public: Men of Valour ministry page -- same pattern as /ministries/zoe-young-adults."""
     upcoming = query_db(
         "SELECT * FROM events WHERE event_type='Men of Valour' AND event_date>=date('now') ORDER BY event_date ASC LIMIT 5")
     posts = query_db(
@@ -4486,7 +4494,7 @@ def men_of_valour_page():
 
 @app.route('/ministries/women-of-zion')
 def women_of_zion_page():
-    """Public: Women of Zion ministry page -- same pattern as /young-adults."""
+    """Public: Women of Zion ministry page -- same pattern as /ministries/zoe-young-adults."""
     upcoming = query_db(
         "SELECT * FROM events WHERE event_type='Women of Zion' AND event_date>=date('now') ORDER BY event_date ASC LIMIT 5")
     posts = query_db(
@@ -4499,7 +4507,7 @@ def women_of_zion_page():
 
 @app.route('/ministries/prayer-band')
 def prayer_band_page():
-    """Public: Prayer Band ministry page -- same pattern as /young-adults."""
+    """Public: Prayer Band ministry page -- same pattern as /ministries/zoe-young-adults."""
     upcoming = query_db(
         "SELECT * FROM events WHERE event_type='Prayer Band' AND event_date>=date('now') ORDER BY event_date ASC LIMIT 5")
     posts = query_db(
