@@ -1382,7 +1382,8 @@ def children_required(f):
     return decorated
 
 def comms_required(f):
-    """Mass email / SMS: super admin and events admin."""
+    """Mass Email page (compose, send, mailing list): super admin and events admin.
+    Changing the SMTP / Twilio credentials is super admin only."""
     @wraps(f)
     def decorated(*args, **kwargs):
         if 'user_id' not in session: return redirect(url_for('login'))
@@ -1861,7 +1862,7 @@ def email_blast():
         blast_history=blast_history, mailing_list=mailing_list, all_with_email=all_with_email)
 
 @app.route('/email/settings', methods=['POST'])
-@comms_required
+@super_admin_required
 def save_email_settings():
     # The password box is never pre-filled, so a blank box means "keep the saved one".
     current = query_db("SELECT smtp_password FROM email_settings WHERE id=1", one=True)
@@ -3057,7 +3058,7 @@ def send_reminder_now():
 # ─────────── SMS SETTINGS ───────────
 
 @app.route('/settings/sms', methods=['GET','POST'])
-@comms_required
+@super_admin_required
 def sms_settings_page():
     if request.method == 'POST':
         # The token is never sent back to the browser, so blank = keep the saved one.

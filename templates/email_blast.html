@@ -70,15 +70,17 @@
     <div class="card mt-2">
       <div class="card-header">
         <div class="card-title">⚙️ Email Settings (SMTP)</div>
+        {% if is_super_admin() %}
         <button class="btn btn-sm btn-outline" onclick="document.getElementById('smtpForm').style.display=document.getElementById('smtpForm').style.display=='none'?'block':'none'">
           Configure
         </button>
+        {% endif %}
       </div>
       <div class="card-body">
         {% if settings and settings.smtp_user %}
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
           <span class="badge badge-active">✅ Configured</span>
-          <span style="color:var(--slate);font-size:0.85rem;">Sending as: {{ settings.smtp_user }}</span>
+          {% if is_super_admin() %}<span style="color:var(--slate);font-size:0.85rem;">Sending as: {{ settings.smtp_user }}</span>{% endif %}
         </div>
         {% else %}
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
@@ -87,6 +89,7 @@
         </div>
         {% endif %}
 
+        {% if is_super_admin() %}
         <div id="smtpForm" style="display:none;margin-top:14px;">
           <form method="POST" action="{{ url_for('save_email_settings') }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -118,6 +121,9 @@
             <button type="submit" class="btn btn-primary">Save Settings</button>
           </form>
         </div>
+        {% else %}
+        <p style="color:var(--slate);font-size:0.8rem;margin-top:6px;">Email sending is set up by a super admin.</p>
+        {% endif %}
       </div>
     </div>
   </div>

@@ -117,9 +117,11 @@
     <a href="{{ url_for('email_blast') }}" class="nav-link {% if request.endpoint=='email_blast' %}active{% endif %}">
       <span class="nav-icon">📧</span> <span>Mass Email</span>
     </a>
+    {% if is_super_admin() %}
     <a href="{{ url_for('sms_settings_page') }}" class="nav-link {% if request.endpoint=='sms_settings_page' %}active{% endif %}">
       <span class="nav-icon">💬</span> <span>SMS Settings</span>
     </a>
+    {% endif %}
     {% endif %}
 
     <!-- COMMUNITY -->
