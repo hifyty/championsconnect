@@ -3,11 +3,11 @@ Champions Connect — Church Management App
 Built with Flask + SQLite
 """
 
-from flask import Flask, render_template, request, redirect, url_for, flash, session, jsonify, g
-import sqlite3, os, hashlib, secrets, smtplib, re
+from flask import Flask, render_template, request, redirect, url_for, flash, session, jsonify, g, make_response
+import sqlite3, os, hashlib, secrets, smtplib, re, threading
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from datetime import datetime, date
+from datetime import datetime, date, timedelta, timezone
 from functools import wraps
 
 try:
@@ -269,6 +269,16 @@ def get_church_settings():
     }
 
 
+def mail_from_address(settings):
+    """Address to use in the From header and as the envelope sender.
+
+    Defaults to the SMTP login, which is what Gmail needs. Providers like
+    Brevo log in with a technical ID (e.g. 1234@smtp-brevo.com) that is NOT
+    a valid sender, so set MAIL_FROM_ADDRESS (in the environment) to a
+    sender/domain verified with the provider. Unset = old behaviour."""
+    return (os.environ.get('MAIL_FROM_ADDRESS') or '').strip() or settings['smtp_user']
+
+
 def send_notification_email(to_emails, subject, html_body):
     """Send email via configured SMTP. Silently skips if SMTP not configured."""
     try:
@@ -281,13 +291,13 @@ def send_notification_email(to_emails, subject, html_body):
         for to_email in (to_emails if isinstance(to_emails, list) else [to_emails]):
             msg = MIMEMultipart('alternative')
             msg['Subject'] = subject
-            msg['From']    = f"{settings['sender_name']} <{settings['smtp_user']}>"
+            msg['From']    = f"{settings['sender_name']} <{mail_from_address(settings)}>"
             msg['To']      = to_email
             msg.attach(MIMEText(html_body, 'html'))
             srv = smtplib.SMTP(settings['smtp_host'], settings['smtp_port'])
             srv.ehlo(); srv.starttls(); srv.ehlo()
             srv.login(settings['smtp_user'], settings['smtp_password'])
-            srv.sendmail(settings['smtp_user'], to_email, msg.as_string())
+            srv.sendmail(mail_from_address(settings), to_email, msg.as_string())
             srv.quit()
         return True
     except Exception as e:
@@ -1886,11 +1896,11 @@ def send_blast():
             try:
                 msg = MIMEMultipart('alternative')
                 msg['Subject'] = subject
-                msg['From']    = f"{settings['sender_name']} <{settings['smtp_user']}>"
+                msg['From']    = f"{settings['sender_name']} <{mail_from_address(settings)}>"
                 msg['To']      = r['email']
                 msg.attach(MIMEText(body,'plain'))
                 msg.attach(MIMEText(full_html,'html'))
-                server.sendmail(settings['smtp_user'], r['email'], msg.as_string())
+                server.sendmail(mail_from_address(settings), r['email'], msg.as_string())
                 sent_count += 1
             except Exception as e:
                 error_msg = str(e)
@@ -2394,6 +2404,148 @@ def admin_reset_password(user_id):
     return redirect(url_for('members'))
 
 
+# ─────────── FORGOT / RESET PASSWORD (email link) ───────────
+# Flow: /forgot-password (enter email) -> emailed one-time link ->
+# /reset-password/<token> (choose new password). Only a SHA-256 hash of the
+# token is stored, links expire after 1 hour, are single-use, and the
+# request page never reveals whether an email has an account.
+
+RESET_TOKEN_TTL_MIN   = 60   # link lifetime
+RESET_COOLDOWN_SEC    = 60   # min gap between emails for one account
+RESET_MAX_PER_HOUR    = 3    # max reset emails per account per hour
+
+
+def _utcnow():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _to_naive_dt(value):
+    """SQLite hands back TIMESTAMP columns as strings, Postgres as datetimes."""
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=None)
+    return datetime.fromisoformat(str(value).replace('Z', ''))
+
+
+def _hash_reset_token(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _reset_base_url():
+    """Base URL for links in reset emails. Never built from the request's
+    Host header in production (a forged Host could point the link at an
+    attacker's site). Set APP_BASE_URL in the environment to change it, e.g.
+    when a custom domain is added."""
+    host = request.host.split(':')[0]
+    if host in ('localhost', '127.0.0.1'):
+        return request.host_url.rstrip('/')
+    return (os.environ.get('APP_BASE_URL') or 'https://champions-connect.onrender.com').rstrip('/')
+
+
+def _send_reset_email(to_email, first_name, link):
+    settings = get_church_settings()
+    org = settings['org_name'] if settings else 'RCCG Champions Parish'
+    html = f"""<html><body style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:auto;color:#1a2744;">
+    <div style="background:#1a2744;padding:22px;text-align:center;">
+      <h1 style="color:#c9a84c;margin:0;font-size:22px;">Champions Connect</h1>
+    </div>
+    <div style="padding:28px;background:#ffffff;border:1px solid #f0ece0;">
+      <p>Hi {first_name},</p>
+      <p>We received a request to reset the password for your Champions Connect account.
+         Click the button below to choose a new password. This link works once and expires in {RESET_TOKEN_TTL_MIN} minutes.</p>
+      <p style="text-align:center;margin:28px 0;">
+        <a href="{link}" style="background:#1a2744;color:#ffffff;padding:13px 26px;border-radius:8px;text-decoration:none;font-weight:bold;">Reset my password</a>
+      </p>
+      <p style="font-size:13px;color:#64748b;">If the button doesn't work, copy this address into your browser:<br>
+         <span style="word-break:break-all;">{link}</span></p>
+      <p style="font-size:13px;color:#64748b;">If you didn't ask for this, you can ignore this email &mdash; your password won't change.</p>
+    </div>
+    <div style="background:#f0ece0;padding:12px;font-size:11px;color:#64748b;text-align:center;">{org}</div>
+    </body></html>"""
+    ok = send_notification_email([to_email], 'Reset your Champions Connect password', html)
+    if not ok:
+        print('[Reset] Email NOT sent (SMTP not configured or send failed). Check Email Settings.')
+
+
+@app.route('/forgot-password', methods=['GET', 'POST'])
+@limiter.limit("20 per hour", methods=["POST"])
+def forgot_password():
+    if request.method == 'POST':
+        email = request.form.get('email', '').strip().lower()
+        try:
+            user = query_db("SELECT * FROM users WHERE email=?", [email], one=True) if email else None
+            if user and user['account_status'] != 'deleted':
+                now = _utcnow()
+                recent = [_to_naive_dt(r['expires_at']) for r in query_db(
+                    "SELECT expires_at FROM password_resets WHERE user_id=? ORDER BY id DESC LIMIT 10",
+                    [user['id']])]
+                # A token issued N seconds ago expires at (issued + TTL), so
+                # "issued within the last hour" == "not yet expired".
+                issued_last_hour = [e for e in recent if e > now]
+                newest_issued = (max(recent) - timedelta(minutes=RESET_TOKEN_TTL_MIN)) if recent else None
+                too_soon = newest_issued and (now - newest_issued).total_seconds() < RESET_COOLDOWN_SEC
+                if len(issued_last_hour) < RESET_MAX_PER_HOUR and not too_soon:
+                    token = secrets.token_urlsafe(32)
+                    expires = now + timedelta(minutes=RESET_TOKEN_TTL_MIN)
+                    execute_db("UPDATE password_resets SET used=1 WHERE user_id=? AND used=0", [user['id']])
+                    execute_db("INSERT INTO password_resets (user_id, token, expires_at) VALUES (?,?,?)",
+                               [user['id'], _hash_reset_token(token), expires.strftime('%Y-%m-%d %H:%M:%S')])
+                    audit('PASSWORD_RESET_REQUESTED', 'user', user['id'],
+                          f"{user['first_name']} {user['last_name']}")
+                    link = f"{_reset_base_url()}{url_for('reset_password', token=token)}"
+                    # Send in the background so response time doesn't reveal
+                    # whether the account exists (and the page isn't slowed by SMTP).
+                    threading.Thread(target=_send_reset_email,
+                                     args=(user['email'], user['first_name'], link),
+                                     daemon=True).start()
+        except Exception as e:
+            print(f"[Reset] Error handling forgot-password request: {e}")
+        # Same answer whether or not the account exists.
+        return render_template('forgot_password.html', sent=True, email=email)
+    return render_template('forgot_password.html', sent=False, email='')
+
+
+@app.route('/reset-password/<token>', methods=['GET', 'POST'])
+@limiter.limit("20 per hour", methods=["POST"])
+def reset_password(token):
+    def _lookup():
+        row = query_db("SELECT * FROM password_resets WHERE token=?",
+                       [_hash_reset_token(token)], one=True)
+        if not row or row['used'] or _to_naive_dt(row['expires_at']) <= _utcnow():
+            return None, None
+        user = query_db("SELECT * FROM users WHERE id=?", [row['user_id']], one=True)
+        if not user or user['account_status'] == 'deleted':
+            return None, None
+        return row, user
+
+    def _page(**kw):
+        resp = make_response(render_template('reset_password.html', **kw))
+        resp.headers['Cache-Control'] = 'no-store'
+        resp.headers['Referrer-Policy'] = 'no-referrer'
+        return resp
+
+    row, user = _lookup()
+    if not row:
+        return _page(valid=False, token=token)
+
+    if request.method == 'POST':
+        new_pw  = request.form.get('new_password', '')
+        confirm = request.form.get('confirm_password', '')
+        if len(new_pw) < 6:
+            flash('Password must be at least 6 characters.', 'danger')
+            return _page(valid=True, token=token)
+        if new_pw != confirm:
+            flash('Passwords do not match.', 'danger')
+            return _page(valid=True, token=token)
+        execute_db("UPDATE users SET password_hash=? WHERE id=?", [hash_password(new_pw), user['id']])
+        execute_db("UPDATE password_resets SET used=1 WHERE user_id=?", [user['id']])
+        audit('PASSWORD_RESET_COMPLETED', 'user', user['id'],
+              f"{user['first_name']} {user['last_name']}", 'via emailed link')
+        flash('Your password has been updated. Please sign in.', 'success')
+        return redirect(url_for('login'))
+
+    return _page(valid=True, token=token)
+
+
 # ─────────── SONG LIBRARY ───────────
 
 @app.route('/songs')
@@ -2832,14 +2984,14 @@ def send_reminder_now():
                 </div></body></html>"""
                 msg = MIMEMultipart('alternative')
                 msg['Subject'] = f"Duty Reminder: {duty['duty_type']} on {duty['scheduled_date']}"
-                msg['From'] = f"{settings['sender_name']} <{settings['smtp_user']}>"
+                msg['From'] = f"{settings['sender_name']} <{mail_from_address(settings)}>"
                 msg['To'] = duty['email']
                 msg.attach(MIMEText(f"Hi {duty['first_name']}, reminder: you are on {duty['duty_type']} on {duty['scheduled_date']}.", 'plain'))
                 msg.attach(MIMEText(html, 'html'))
                 server = smtplib.SMTP(settings['smtp_host'], settings['smtp_port'])
                 server.starttls()
                 server.login(settings['smtp_user'], settings['smtp_password'])
-                server.sendmail(settings['smtp_user'], duty['email'], msg.as_string())
+                server.sendmail(mail_from_address(settings), duty['email'], msg.as_string())
                 server.quit()
                 sent_methods.append('email')
             except Exception as e:
@@ -3668,13 +3820,13 @@ def send_all_receipts():
             import smtplib
             msg = MIMEMultipart('alternative')
             msg['Subject'] = f"Your {year} Donation Receipt — Champions Connect"
-            msg['From']    = f"{settings['sender_name']} <{settings['smtp_user']}>"
+            msg['From']    = f"{settings['sender_name']} <{mail_from_address(settings)}>"
             msg['To']      = m['email']
             msg.attach(MIMEText(f"Hi {m['first_name']}, your {year} total giving was ${total:.2f}. Please see the attached HTML receipt.", 'plain'))
             msg.attach(MIMEText(html, 'html'))
             srv = smtplib.SMTP(settings['smtp_host'], settings['smtp_port'])
             srv.starttls(); srv.login(settings['smtp_user'], settings['smtp_password'])
-            srv.sendmail(settings['smtp_user'], m['email'], msg.as_string()); srv.quit()
+            srv.sendmail(mail_from_address(settings), m['email'], msg.as_string()); srv.quit()
             sent += 1
         except Exception:
             failed += 1
