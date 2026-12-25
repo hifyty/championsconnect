@@ -1,3 +1,12 @@
+{% macro icon(name) -%}
+<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+{%- if name == 'phone' %}<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
+{%- elif name == 'mail' %}<path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/>
+{%- elif name == 'pin' %}<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+{%- elif name == 'nav' %}<polygon points="3 11 22 2 13 21 11 13 3 11"/>
+{%- elif name == 'video' %}<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+{%- endif %}</svg>
+{%- endmacro %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -50,92 +59,90 @@
     .hero h1 span { color: var(--gold); }
     .hero p { font-size: 0.92rem; color: rgba(255,255,255,.65); max-width: 480px; margin: 0 auto; line-height: 1.6; }
 
-    /* BODY GRID */
-    .body-grid {
-      background: var(--ivory);
-      border-radius: 0 0 20px 20px;
-      padding: 36px 40px 40px;
-      display: grid;
-      grid-template-columns: 1.1fr 0.9fr;
-      gap: 32px;
-    }
+    /* BODY */
+    .body { background: var(--ivory); border-radius: 0 0 20px 20px; padding: 30px 40px 40px; }
     @media (max-width: 680px) {
-      .body-grid { grid-template-columns: 1fr; padding: 28px 22px 32px; }
+      .body { padding: 22px 16px 30px; }
       .hero { padding: 36px 24px 30px; border-radius: 20px 20px 0 0; }
     }
+    .ico { width: 20px; height: 20px; flex-shrink: 0; }
 
+    /* QUICK ACTIONS */
+    .quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 26px; }
+    .quick a {
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      padding: 14px 12px; background: #fff; border: 1.5px solid #e7e2d6; border-radius: 12px;
+      color: var(--navy); font-weight: 600; font-size: 0.9rem; text-decoration: none;
+      transition: border-color .15s, background .15s;
+    }
+    .quick a .ico { color: var(--gold); }
+    .quick a:hover { border-color: var(--navy); }
+    .quick a.primary { background: var(--navy); border-color: var(--navy); color: #fff; }
+    .quick a.primary:hover { background: #243560; }
+
+    /* LAYOUT */
+    .body-grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 24px; align-items: start; }
+    @media (max-width: 760px) { .body-grid { grid-template-columns: 1fr; } }
+    .panel { background: #fff; border: 1px solid #ece7da; border-radius: 16px; padding: 24px; }
+    .panel + .panel { margin-top: 24px; }
     .section-label {
       font-size: 0.72rem; font-weight: 700; letter-spacing: 1px; text-transform: uppercase;
       color: var(--gold); margin-bottom: 16px;
     }
 
-    .info-row {
-      display: flex; align-items: flex-start; gap: 14px;
-      padding: 14px 0;
-      border-bottom: 1px solid #e7e2d6;
+    /* SCHEDULE */
+    .sched-day { margin-bottom: 20px; }
+    .sched-day:last-of-type { margin-bottom: 4px; }
+    .sched-day-name {
+      font-family: 'Playfair Display', serif; font-size: 1.05rem; font-weight: 700; color: var(--navy);
+      display: inline-block; padding-bottom: 5px; border-bottom: 2px solid var(--gold); margin-bottom: 6px;
     }
-    .info-row:last-of-type { border-bottom: none; }
-    .info-icon {
-      width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0;
-      display: flex; align-items: center; justify-content: center;
-      font-size: 17px;
-    }
-    .info-icon.c-address { background: rgba(201,168,76,.16); }
-    .info-icon.c-email   { background: rgba(37,99,235,.12); }
-    .info-icon.c-phone   { background: rgba(15,118,110,.12); }
-    .info-icon.c-time    { background: rgba(139,92,246,.12); }
-    .info-label {
-      font-size: 0.7rem; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase;
-      color: var(--slate); margin-bottom: 3px;
-    }
-    .info-value { font-size: 0.92rem; color: var(--navy); line-height: 1.5; }
-    .info-value a { color: var(--navy); text-decoration: none; font-weight: 600; }
-    .info-value a:hover { text-decoration: underline; }
+    .sched-row { display: grid; grid-template-columns: 128px 1fr; gap: 14px; padding: 11px 0; border-bottom: 1px solid #f0ebde; }
+    .sched-row:last-child { border-bottom: none; }
+    .sched-time { font-weight: 700; color: var(--navy); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+    .sched-name { font-weight: 600; color: var(--navy); }
+    .sched-when, .sched-details { font-size: 0.82rem; color: var(--slate); margin-top: 2px; line-height: 1.45; }
+    .sched-tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 7px; }
+    .tag { font-size: 0.66rem; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; }
+    .tag.inperson { background: #e4f2ea; color: #1f6b45; }
+    .tag.zoom     { background: #e4ecfb; color: #1d4ed8; }
+    .tag.streamed { background: #fbeed2; color: #92400e; }
+    .tag-link { font-size: 0.78rem; font-weight: 700; color: var(--navy); }
+    .legacy-times { white-space: pre-line; font-size: 0.92rem; color: var(--navy); line-height: 1.6; }
+    .sched-foot { font-size: 0.8rem; color: var(--slate); margin-top: 16px; padding-top: 14px; border-top: 1px solid #f0ebde; }
+    .sched-foot a { color: var(--navy); font-weight: 600; text-decoration: none; }
+    .sched-foot a:hover { text-decoration: underline; }
     .info-placeholder { font-size: 0.85rem; color: var(--slate); font-style: italic; }
-    .info-sub { font-size: 0.78rem; color: var(--slate); margin-top: 4px; }
-    .info-sub a { color: var(--navy); font-weight: 600; text-decoration: none; }
-    .info-sub a:hover { text-decoration: underline; }
+    @media (max-width: 520px) { .sched-row { grid-template-columns: 1fr; gap: 3px; } }
 
-    .social-row { display: flex; gap: 10px; margin-top: 18px; }
+    /* FIND US */
+    .find-us { background: var(--navy); border-radius: 16px; padding: 22px; color: #fff; }
+    .find-us .section-label { margin-bottom: 14px; }
+    .map-frame { width: 100%; aspect-ratio: 4 / 3; border: 0; border-radius: 12px; background: #15213a; display: block; margin-bottom: 14px; }
+    .find-us-addr { font-size: 0.92rem; color: #fff; line-height: 1.5; margin-bottom: 14px; display: flex; gap: 10px; align-items: flex-start; }
+    .find-us-addr .ico { color: var(--gold); margin-top: 2px; }
+    .btn-map {
+      display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px; border-radius: 10px;
+      background: var(--gold); color: var(--navy); text-decoration: none; font-size: 0.88rem; font-weight: 700;
+    }
+    .btn-map:hover { background: #d9bb5e; }
+
+    /* GET IN TOUCH */
+    .contact-row { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-bottom: 1px solid #f0ebde; }
+    .contact-row:last-of-type { border-bottom: none; }
+    .contact-row .ico { width: 22px; height: 22px; color: var(--gold); }
+    .contact-label { font-size: 0.68rem; font-weight: 600; letter-spacing: .5px; text-transform: uppercase; color: var(--slate); margin-bottom: 2px; }
+    .contact-value { font-size: 0.92rem; color: var(--navy); font-weight: 600; word-break: break-word; }
+    .contact-value a { color: var(--navy); text-decoration: none; }
+    .contact-value a:hover { text-decoration: underline; }
+    .social-row { display: flex; gap: 10px; margin-top: 16px; }
     .social-btn {
-      flex: 1; text-align: center; padding: 11px 10px;
-      border: 1.5px solid #dde3ec; border-radius: 10px;
-      font-size: 0.82rem; font-weight: 600; color: var(--navy);
-      text-decoration: none; transition: border-color .15s;
+      flex: 1; text-align: center; padding: 10px; border: 1.5px solid #dde3ec; border-radius: 10px;
+      font-size: 0.8rem; font-weight: 600; color: var(--navy); text-decoration: none; transition: border-color .15s;
     }
     .social-btn:hover { border-color: var(--navy); }
 
-    /* RIGHT COLUMN — FIND US CARD */
-    .find-us {
-      background: var(--navy);
-      border-radius: 16px;
-      padding: 26px 24px;
-      color: #fff;
-      display: flex; flex-direction: column;
-      height: fit-content;
-    }
-    .find-us .section-label { color: var(--gold); }
-    .map-pin {
-      width: 100%; aspect-ratio: 16/10; border-radius: 12px; margin-bottom: 16px;
-      background:
-        radial-gradient(circle at 50% 42%, rgba(201,168,76,.35) 0%, transparent 45%),
-        repeating-linear-gradient(0deg, rgba(255,255,255,.035) 0 1px, transparent 1px 28px),
-        repeating-linear-gradient(90deg, rgba(255,255,255,.035) 0 1px, transparent 1px 28px),
-        #15213a;
-      display: flex; align-items: center; justify-content: center;
-      font-size: 2.4rem;
-    }
-    .find-us-addr { font-size: 0.88rem; color: rgba(255,255,255,.85); line-height: 1.6; margin-bottom: 16px; }
-    .find-us-addr a { color: var(--gold); text-decoration: none; font-weight: 600; }
-    .find-us-addr a:hover { text-decoration: underline; }
-    .btn-map {
-      display: block; text-align: center; padding: 12px; border-radius: 10px;
-      background: rgba(255,255,255,.08); color: #fff; text-decoration: none;
-      font-size: 0.85rem; font-weight: 600; border: 1.5px solid rgba(255,255,255,.18);
-    }
-    .btn-map:hover { background: rgba(255,255,255,.14); }
-
-    .cta-row { display: flex; flex-direction: column; gap: 10px; margin-top: 28px; }
+    .cta-row { display: flex; flex-direction: column; gap: 10px; margin-top: 28px; max-width: 420px; margin-left: auto; margin-right: auto; }
     .btn-give {
       width: 100%; padding: 14px; background: var(--gold); color: var(--navy); border: none;
       border-radius: 10px; font-size: 0.95rem; font-weight: 700; cursor: pointer; text-align: center;
@@ -183,7 +190,7 @@
     .chat-close { background: none; border: none; color: #fff; font-size: 1.1rem; cursor: pointer; opacity: .7; }
     .chat-close:hover { opacity: 1; }
     .chat-body { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
-    .chat-bubble { max-width: 85%; padding: 9px 12px; border-radius: 12px; font-size: 0.84rem; line-height: 1.5; }
+    .chat-bubble { max-width: 85%; padding: 9px 12px; border-radius: 12px; font-size: 0.84rem; line-height: 1.5; white-space: pre-line; }
     .chat-bubble.bot  { align-self: flex-start; background: #fff; color: var(--navy); border: 1px solid #e7e2d6; border-bottom-left-radius: 3px; }
     .chat-bubble.user { align-self: flex-end; background: var(--navy); color: #fff; border-bottom-right-radius: 3px; }
     .chat-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px 10px; }
@@ -217,92 +224,100 @@
       </div>
     </div>
 
-    <div class="body-grid">
-      <div>
-        <div class="section-label">Contact Details</div>
+    <div class="body">
+      {% set watch_url = settings.youtube_url or settings.facebook_url %}
+      {% if settings.phone or settings.admin_email or settings.org_address or watch_url %}
+      <div class="quick">
+        {% if settings.phone %}<a class="primary" href="tel:{{ settings.phone|replace(' ','')|replace('(','')|replace(')','')|replace('-','') }}">{{ icon('phone') }} Call us</a>{% endif %}
+        {% if settings.admin_email %}<a href="mailto:{{ settings.admin_email }}">{{ icon('mail') }} Email us</a>{% endif %}
+        {% if settings.org_address %}<a href="https://www.google.com/maps/dir/?api=1&destination={{ settings.org_address|urlencode }}" target="_blank" rel="noopener">{{ icon('nav') }} Get directions</a>{% endif %}
+        {% if watch_url %}<a href="{{ watch_url }}" target="_blank" rel="noopener">{{ icon('video') }} Watch live</a>{% endif %}
+      </div>
+      {% endif %}
 
-        <div class="info-row">
-          <div class="info-icon c-address">📍</div>
-          <div>
-            <div class="info-label">Address</div>
-            {% if settings.org_address %}
-            <div class="info-value">
-              <a href="https://maps.google.com/?q={{ settings.org_address | urlencode }}" target="_blank" rel="noopener">{{ settings.org_address }}</a>
+      <div class="body-grid">
+        <section class="panel">
+          <div class="section-label">Service times</div>
+          {% if schedule %}
+            {% for day, rows in schedule %}
+            <div class="sched-day">
+              <div class="sched-day-name">{{ day if day == 'Every day' else day ~ 's' }}</div>
+              {% for r in rows %}
+              <div class="sched-row">
+                <div class="sched-time">{{ r|time_range }}</div>
+                <div>
+                  <div class="sched-name">{{ r.name }}</div>
+                  {% if r.when_text %}<div class="sched-when">{{ r.when_text }}</div>{% endif %}
+                  {% if r.details %}<div class="sched-details">{{ r.details }}</div>{% endif %}
+                  {% if r.in_person or r.zoom or r.streamed or r.join_link %}
+                  <div class="sched-tags">
+                    {% if r.in_person %}<span class="tag inperson">In person</span>{% endif %}
+                    {% if r.zoom %}<span class="tag zoom">Zoom</span>{% endif %}
+                    {% if r.streamed %}<span class="tag streamed">Streamed live</span>{% endif %}
+                    {% if r.join_link %}<a class="tag-link" href="{{ r.join_link }}" target="_blank" rel="noopener">Join →</a>{% endif %}
+                  </div>
+                  {% endif %}
+                </div>
+              </div>
+              {% endfor %}
             </div>
-            {% else %}
-            <div class="info-placeholder">Not set yet — add it in Church Settings.</div>
-            {% endif %}
-          </div>
-        </div>
-
-        <div class="info-row">
-          <div class="info-icon c-email">✉️</div>
-          <div>
-            <div class="info-label">Email</div>
-            {% if settings.admin_email %}
-            <div class="info-value"><a href="mailto:{{ settings.admin_email }}">{{ settings.admin_email }}</a></div>
-            {% else %}
-            <div class="info-placeholder">Not set yet — add it in Church Settings.</div>
-            {% endif %}
-          </div>
-        </div>
-
-        <div class="info-row">
-          <div class="info-icon c-phone">📞</div>
-          <div>
-            <div class="info-label">Phone</div>
-            {% if settings.phone %}
-            <div class="info-value"><a href="tel:{{ settings.phone }}">{{ settings.phone }}</a></div>
-            {% else %}
-            <div class="info-placeholder">Not set yet — add it in Church Settings.</div>
-            {% endif %}
-          </div>
-        </div>
-
-        <div class="info-row">
-          <div class="info-icon c-time">🕒</div>
-          <div>
-            <div class="info-label">Main Service Time</div>
-            {% if settings.service_times %}
-            <div class="info-value" style="white-space:pre-line;">{{ settings.service_times }}</div>
-            {% else %}
-            <div class="info-placeholder">Not set yet — add it in Church Settings.</div>
-            {% endif %}
-            <div class="info-sub">Looking for a ministry meeting time? Visit <a href="{{ url_for('ministries_page') }}">Ministries</a>.</div>
-          </div>
-        </div>
-
-        {% if settings.facebook_url or settings.instagram_url or settings.youtube_url %}
-        <div class="social-row">
-          {% if settings.facebook_url %}<a class="social-btn" href="{{ settings.facebook_url }}" target="_blank" rel="noopener">Facebook</a>{% endif %}
-          {% if settings.instagram_url %}<a class="social-btn" href="{{ settings.instagram_url }}" target="_blank" rel="noopener">Instagram</a>{% endif %}
-          {% if settings.youtube_url %}<a class="social-btn" href="{{ settings.youtube_url }}" target="_blank" rel="noopener">YouTube</a>{% endif %}
-        </div>
-        {% endif %}
-
-        <div class="cta-row">
-          <a class="btn-give" href="{{ url_for('giving.give_page') }}" data-open-external>💳 Give Online</a>
-          {% if not is_logged_in %}
-          <a class="btn-outline" href="{{ url_for('login') }}">Log In to Champions Connect</a>
+            {% endfor %}
+          {% elif settings.service_times %}
+            <div class="legacy-times">{{ settings.service_times }}</div>
           {% else %}
-          <a class="btn-outline" href="{{ url_for('dashboard') }}">← Back to Dashboard</a>
+            <div class="info-placeholder">Service times will be posted here soon.</div>
           {% endif %}
-        </div>
+          <div class="sched-foot">Looking for a ministry meeting time? Visit <a href="{{ url_for('ministries_page') }}">Ministries</a>.</div>
+        </section>
 
-        <p class="note"><a href="{{ url_for('ministries_page') }}">Ministries</a> · <a href="{{ url_for('public_calendar') }}">Events</a> · <a href="{{ url_for('public_updates') }}">News</a> · <a href="{{ url_for('privacy_page') }}">Privacy</a></p>
-        <p class="note">Champions Connect · {{ settings.org_name or 'RCCG Champions Parish' }}</p>
+        <aside>
+          <div class="find-us">
+            <div class="section-label">Find us</div>
+            {% if settings.org_address %}
+            <iframe class="map-frame" title="Map showing {{ settings.org_address }}" loading="lazy" referrerpolicy="no-referrer-when-downgrade"
+                    src="https://www.google.com/maps?q={{ settings.org_address|urlencode }}&output=embed"></iframe>
+            <div class="find-us-addr">{{ icon('pin') }}<span>{{ settings.org_address }}</span></div>
+            <a class="btn-map" href="https://www.google.com/maps/dir/?api=1&destination={{ settings.org_address|urlencode }}" target="_blank" rel="noopener">{{ icon('nav') }} Get directions</a>
+            {% else %}
+            <div class="find-us-addr" style="color:rgba(255,255,255,.55);font-style:italic;">Address not set yet.</div>
+            {% endif %}
+          </div>
+
+          <div class="panel">
+            <div class="section-label">Get in touch</div>
+            {% if settings.phone %}
+            <div class="contact-row">{{ icon('phone') }}<div><div class="contact-label">Phone</div>
+              <div class="contact-value"><a href="tel:{{ settings.phone|replace(' ','')|replace('(','')|replace(')','')|replace('-','') }}">{{ settings.phone }}</a></div></div></div>
+            {% endif %}
+            {% if settings.admin_email %}
+            <div class="contact-row">{{ icon('mail') }}<div><div class="contact-label">Email</div>
+              <div class="contact-value"><a href="mailto:{{ settings.admin_email }}">{{ settings.admin_email }}</a></div></div></div>
+            {% endif %}
+            {% if not settings.phone and not settings.admin_email %}
+            <div class="info-placeholder">Contact details haven't been added yet.</div>
+            {% endif %}
+            {% if settings.facebook_url or settings.instagram_url or settings.youtube_url %}
+            <div class="social-row">
+              {% if settings.facebook_url %}<a class="social-btn" href="{{ settings.facebook_url }}" target="_blank" rel="noopener">Facebook</a>{% endif %}
+              {% if settings.instagram_url %}<a class="social-btn" href="{{ settings.instagram_url }}" target="_blank" rel="noopener">Instagram</a>{% endif %}
+              {% if settings.youtube_url %}<a class="social-btn" href="{{ settings.youtube_url }}" target="_blank" rel="noopener">YouTube</a>{% endif %}
+            </div>
+            {% endif %}
+          </div>
+        </aside>
       </div>
 
-      <div class="find-us">
-        <div class="section-label">Find Us</div>
-        <div class="map-pin">📍</div>
-        {% if settings.org_address %}
-        <div class="find-us-addr">{{ settings.org_address }}</div>
-        <a class="btn-map" href="https://maps.google.com/?q={{ settings.org_address | urlencode }}" target="_blank" rel="noopener">Open in Google Maps →</a>
+      <div class="cta-row">
+        <a class="btn-give" href="{{ url_for('giving.give_page') }}" data-open-external>💳 Give Online</a>
+        {% if not is_logged_in %}
+        <a class="btn-outline" href="{{ url_for('login') }}">Log In to Champions Connect</a>
         {% else %}
-        <div class="find-us-addr" style="color:rgba(255,255,255,.5);font-style:italic;">Address not set yet.</div>
+        <a class="btn-outline" href="{{ url_for('dashboard') }}">← Back to Home</a>
         {% endif %}
       </div>
+
+      <p class="note"><a href="{{ url_for('ministries_page') }}">Ministries</a> · <a href="{{ url_for('public_calendar') }}">Events</a> · <a href="{{ url_for('public_updates') }}">News</a> · <a href="{{ url_for('privacy_page') }}">Privacy</a></p>
+      <p class="note">Champions Connect · {{ settings.org_name or 'RCCG Champions Parish' }}</p>
     </div>
   </div>
 

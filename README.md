@@ -274,3 +274,16 @@ reuse last week's order. A person is matched through the member record
 linked to their login, so a member shown as "no login" in the editor must
 first be linked by a super admin (Accounts & Roles). The code lives in
 `blueprints/service.py`; tests are in `tests/test_order_of_service.py`.
+
+## Service Schedule and the Contact page
+
+The weekly schedule (Sunday School, worship, midweek prayer, Zoe, ...) lives
+under **Service Schedule** in the menu (events admins and super admins). Each
+item has a day, optional start/end time, a name, optional details and "which
+weeks" note, how people can take part (in person / Zoom / streamed live), an
+optional join link and a show/hide switch. The public Contact page, and the
+Ask Champions Connect assistant, read from it, so a time is changed in one
+place. The old "Main Service Time" text box in Church Settings is now only a
+fallback, shown if the schedule is empty. The first time the table is created
+it is filled once with the schedule that was previously published; after that
+it is never re-seeded. The code lives in `blueprints/schedule.py`.

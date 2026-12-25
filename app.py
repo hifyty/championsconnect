@@ -233,6 +233,8 @@ from blueprints.giving import giving_bp
 app.register_blueprint(giving_bp)
 from blueprints.service import service_bp   # Order of Service
 app.register_blueprint(service_bp)
+from blueprints.schedule import schedule_bp  # weekly Service Schedule (feeds the Contact page)
+app.register_blueprint(schedule_bp)
 csrf.exempt(app.view_functions['giving.give_webhook'])  # Stripe server-to-server call, no session/form
 
 def hash_password(password):
@@ -313,6 +315,35 @@ def get_daily_verse():
         return None
     day_index = date.today().timetuple().tm_yday
     return verses[day_index % len(verses)]
+
+def _table_exists(db, name):
+    if USE_POSTGRES:
+        cur = db.cursor()
+        cur.execute("SELECT to_regclass(%s) AS r", ('public.' + name,))
+        row = cur.fetchone()
+        cur.close()
+        return row['r'] is not None
+    return db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+# The schedule as it was published on the Contact page when it became structured.
+# (name, day, start, end, when_text, details, in_person, zoom, streamed)
+STARTER_SCHEDULE = [
+    ('Sunday School',               'Sunday',    '09:30', '10:00', None, None, 0, 0, 0),
+    ('Sunday Worship Service',      'Sunday',    '10:10', '11:45', None, 'Streamed live on Facebook & YouTube', 1, 0, 1),
+    ('Zoe Young Adults Church',     'Sunday',    None,    None,    '2nd, 3rd & 4th Sunday of each month', 'Ages 17–35', 0, 0, 0),
+    ('Midweek Prayer',              'Wednesday', '18:00', '18:45', None, None, 0, 1, 0),
+    ('Midweek Bible Study',         'Wednesday', '19:00', '20:00', None, None, 0, 1, 0),
+    ('Pre-Teen Bible Study',        'Thursday',  '19:00', '20:00', None, None, 0, 1, 0),
+    ('Last Friday Vigil',           'Friday',    '22:00', '23:00', 'Last Friday of each month', None, 0, 0, 0),
+    ('Daily Early Morning Prayer',  'Every day', '05:00', '06:00', None, None, 0, 1, 0),
+]
+
+def _seed_service_schedule(db):
+    for name, day, start, end, when, details, inp, zoom, streamed in STARTER_SCHEDULE:
+        _exec(db, "INSERT INTO service_schedule (name,day,start_time,end_time,when_text,details,in_person,zoom,streamed,is_active) "
+                  "VALUES (?,?,?,?,?,?,?,?,?,1)", (name, day, start, end, when, details, inp, zoom, streamed))
+
 
 def init_db():
     db = _raw_connect()
@@ -1116,6 +1147,29 @@ def init_db():
             UNIQUE(child_id, session_date)
         );
     """)
+
+    # Service Schedule (see blueprints/schedule.py). Seeded ONCE, only when the
+    # table is first created, with the schedule that used to live in one text box.
+    schedule_existed = _table_exists(db, 'service_schedule')
+    _exec_script(db, """
+        CREATE TABLE IF NOT EXISTS service_schedule (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            day TEXT NOT NULL,
+            start_time TEXT,
+            end_time TEXT,
+            when_text TEXT,
+            details TEXT,
+            join_link TEXT,
+            in_person INTEGER DEFAULT 0,
+            zoom INTEGER DEFAULT 0,
+            streamed INTEGER DEFAULT 0,
+            is_active INTEGER DEFAULT 1,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+    if not schedule_existed:
+        _seed_service_schedule(db)
 
     # Order of Service tables (see blueprints/service.py)
     _exec_script(db, """
@@ -4787,8 +4841,9 @@ def contact_page():
     visitors deciding whether to attend a service shouldn't need an
     account first. Pulls everything from church_settings so a super
     admin only ever has to update it in one place (Settings)."""
+    from blueprints.schedule import schedule_groups
     settings = get_church_settings()
-    return render_template('contact.html', settings=settings,
+    return render_template('contact.html', settings=settings, schedule=schedule_groups(),
                             is_logged_in=('user_id' in session))
 
 
@@ -4827,13 +4882,17 @@ def answer_faq_question(message):
     # ── Live intents, answered straight from Church Settings ──
     if has_any('service time', 'what time', 'when is service', 'when do you meet',
                'sunday service', 'service start', 'what time is church'):
+        from blueprints.schedule import schedule_as_text
+        sched = schedule_as_text()
+        if sched:
+            return f"Here's our weekly schedule:\n{sched}\nLooking for a ministry meeting time instead? Check that ministry's page under Ministries."
         if settings.get('service_times') if hasattr(settings, 'get') else settings['service_times']:
             return f"Our main service time is: {settings['service_times']}. Looking for a ministry meeting time instead? Check that ministry's page under Ministries."
         return "We haven't published our main service time here yet -- please reach out using the Phone or Email on this page and we'll let you know."
 
     if has_any('address', 'located', 'location', 'where are you', 'where is', 'directions'):
         if settings['org_address']:
-            return f"You'll find us at {settings['org_address']}. Tap \"Open in Google Maps\" on this page for directions."
+            return f"You'll find us at {settings['org_address']}. Tap \"Get directions\" on this page for directions."
         return "Our address isn't published here yet -- please reach out using the Phone or Email on this page."
 
     if has_any('phone', 'call you', 'phone number'):

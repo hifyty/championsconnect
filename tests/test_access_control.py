@@ -131,6 +131,7 @@ class PageAccess(Base):
         '/children':         (SUPER | {'children_admin'}, False),
         '/members':          (FIN | {'choir_admin'}, False),
         '/qa':               (SUPER | {'events_admin'}, False),
+        '/schedule':         (SUPER | {'events_admin'}, False),
     }
 
     def test_page_matrix(self):
@@ -180,6 +181,10 @@ class ActionAccess(Base):
         ('/admin/reset-password/1', {'new_password': 'hacked123'}, SUPER),
         ('/social/refresh', {}, SUPER),
         ('/qa/create',     {'title': 'T'}, SUPER | {'events_admin'}),
+        ('/schedule/add',  {'name': 'X', 'day': 'Sunday'}, SUPER | {'events_admin'}),
+        ('/schedule/1/edit', {'name': 'X', 'day': 'Sunday'}, SUPER | {'events_admin'}),
+        ('/schedule/1/toggle', {}, SUPER | {'events_admin'}),
+        ('/schedule/1/delete', {}, SUPER | {'events_admin'}),
         ('/qa/1/close',    {}, SUPER | {'events_admin'}),
         ('/settings/sms',  {}, SUPER),
     ]

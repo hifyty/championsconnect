@@ -1,0 +1,164 @@
+{% extends 'base.html' %}
+{% block title %}Service Schedule{% endblock %}
+{% block page_title %}Service Schedule{% endblock %}
+
+{% block topbar_actions %}
+<a href="{{ url_for('contact_page') }}" class="btn btn-outline" target="_blank" rel="noopener">View Contact page ↗</a>
+<button class="btn btn-gold" onclick="openSchedModal()">+ Add</button>
+{% endblock %}
+
+{% block content %}
+<style>
+  .sch-day { font-family:'Playfair Display',serif; font-size:1.05rem; font-weight:700; color:var(--navy); padding:12px 20px 6px; border-top:1px solid #f1f1f1; }
+  .sch-day:first-child { border-top:none; }
+  .sch-row { display:grid; grid-template-columns:130px 1fr auto; gap:14px; padding:10px 20px; align-items:center; }
+  .sch-row.off { opacity:.5; }
+  .sch-time { font-weight:700; color:var(--navy); font-size:0.9rem; }
+  .sch-name { font-weight:600; color:var(--navy); }
+  .sch-sub { color:var(--slate); font-size:0.82rem; margin-top:2px; }
+  .sch-tags { display:flex; gap:5px; flex-wrap:wrap; margin-top:5px; }
+  .sch-tag { font-size:0.64rem; font-weight:700; text-transform:uppercase; letter-spacing:.4px; padding:2px 8px; border-radius:999px; background:#eef2f7; color:var(--navy); }
+  .sch-actions { display:flex; gap:5px; flex-wrap:wrap; justify-content:flex-end; }
+  .checks { display:flex; gap:18px; flex-wrap:wrap; margin-top:2px; }
+  .checks label { display:flex; align-items:center; gap:7px; text-transform:none; letter-spacing:0; font-weight:500; font-size:0.9rem; margin:0; cursor:pointer; }
+  .checks input { width:auto; }
+  @media (max-width:620px) { .sch-row { grid-template-columns:1fr; gap:4px; } .sch-actions { justify-content:flex-start; } }
+</style>
+
+<p style="color:var(--slate);font-size:0.9rem;margin-bottom:16px;">
+  This is the weekly schedule shown on the public <strong>Contact Us</strong> page and used by the Ask Champions Connect assistant.
+  Change a time here and it updates everywhere.
+</p>
+
+{% if legacy_text %}
+<div class="card" style="border-left:5px solid #f59e0b;margin-bottom:16px;">
+  <div class="card-body">
+    <div style="font-weight:700;color:#92400e;margin-bottom:6px;">📋 Your previous service-times text — please check everything is in the list below</div>
+    <div style="white-space:pre-line;font-size:0.88rem;color:var(--slate);line-height:1.6;">{{ legacy_text }}</div>
+    <div style="font-size:0.78rem;color:var(--slate);margin-top:8px;">Add anything that's missing. When you're happy, a super admin can clear this old text in Church Settings and this note will disappear.</div>
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-body" style="padding:0;">
+    {% if rows %}
+      {% set ns = namespace(day='') %}
+      {% for r in rows %}
+        {% if r.day != ns.day %}
+        {% set ns.day = r.day %}
+        <div class="sch-day">{{ r.day if r.day == 'Every day' else r.day ~ 's' }}</div>
+        {% endif %}
+        <div class="sch-row{% if not r.is_active %} off{% endif %}">
+          <div class="sch-time">{{ r|time_range or '—' }}</div>
+          <div>
+            <div class="sch-name">{{ r.name }}{% if not r.is_active %} <span class="badge badge-inactive">Hidden</span>{% endif %}</div>
+            {% if r.when_text or r.details %}<div class="sch-sub">{{ [r.when_text, r.details]|select|join(' · ') }}</div>{% endif %}
+            {% if r.modes or r.join_link %}
+            <div class="sch-tags">{% for m in r.modes %}<span class="sch-tag">{{ m }}</span>{% endfor %}{% if r.join_link %}<span class="sch-tag">Join link</span>{% endif %}</div>
+            {% endif %}
+          </div>
+          <div class="sch-actions">
+            <button class="btn btn-xs btn-outline" type="button"
+                    data-action="{{ url_for('schedule.edit', row_id=r.id) }}"
+                    data-name="{{ r.name }}" data-day="{{ r.day }}" data-start="{{ r.start_time or '' }}" data-end="{{ r.end_time or '' }}"
+                    data-when="{{ r.when_text or '' }}" data-details="{{ r.details or '' }}" data-link="{{ r.join_link or '' }}"
+                    data-inperson="{{ r.in_person }}" data-zoom="{{ r.zoom }}" data-streamed="{{ r.streamed }}" data-active="{{ r.is_active }}"
+                    onclick="openSchedModal(this)">Edit</button>
+            <form method="POST" action="{{ url_for('schedule.toggle', row_id=r.id) }}" style="display:inline;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-xs btn-outline">{{ 'Hide' if r.is_active else 'Show' }}</button>
+            </form>
+            <form method="POST" action="{{ url_for('schedule.delete', row_id=r.id) }}" style="display:inline;" onsubmit="return confirm('Remove this from the schedule?');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-xs btn-danger">Remove</button>
+            </form>
+          </div>
+        </div>
+      {% endfor %}
+    {% else %}
+      <div class="empty-state" style="padding:32px;"><p>The schedule is empty. Tap “+ Add” to add your first service or meeting.</p></div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="modal-overlay" id="schedModal">
+  <div class="modal" style="max-width:540px;">
+    <div class="modal-header">
+      <div class="modal-title" id="schedTitle">Add to schedule</div>
+      <button class="modal-close" onclick="closeModal('schedModal')">✕</button>
+    </div>
+    <form method="POST" id="schedForm" action="{{ url_for('schedule.add') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-body">
+        <div class="form-group">
+          <label>Name *</label>
+          <input type="text" name="name" placeholder="e.g. Sunday Worship Service" required>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Day *</label>
+            <select name="day" required>
+              {% for d in days %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="form-group"><label>Starts</label><input type="time" name="start_time"></div>
+          <div class="form-group"><label>Ends</label><input type="time" name="end_time"></div>
+        </div>
+        <div class="form-group">
+          <label>Which weeks? (optional)</label>
+          <input type="text" name="when_text" placeholder="e.g. 2nd, 3rd &amp; 4th Sunday of each month">
+        </div>
+        <div class="form-group">
+          <label>Details (optional)</label>
+          <input type="text" name="details" placeholder="e.g. Ages 17–35 · Streamed on Facebook &amp; YouTube">
+        </div>
+        <div class="form-group">
+          <label>How can people take part?</label>
+          <div class="checks">
+            <label><input type="checkbox" name="in_person"> In person</label>
+            <label><input type="checkbox" name="zoom"> Zoom</label>
+            <label><input type="checkbox" name="streamed"> Streamed live</label>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Join link (optional)</label>
+          <input type="url" name="join_link" placeholder="https://… (shown publicly as a “Join” link)">
+          <small style="color:var(--slate);">Anyone who visits the Contact page can see this link.</small>
+        </div>
+        <div class="form-group">
+          <div class="checks"><label><input type="checkbox" name="is_active" checked> Show on the Contact page</label></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" onclick="closeModal('schedModal')">Cancel</button>
+        <button type="submit" class="btn btn-gold">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  var SCHED_ADD_URL = "{{ url_for('schedule.add') }}";
+  function openSchedModal(btn) {
+    var f = document.getElementById('schedForm'), e = f.elements;
+    if (btn) {
+      var d = btn.dataset;
+      f.action = d.action;
+      document.getElementById('schedTitle').textContent = 'Edit schedule item';
+      e['name'].value = d.name; e['day'].value = d.day; e['start_time'].value = d.start; e['end_time'].value = d.end;
+      e['when_text'].value = d.when; e['details'].value = d.details; e['join_link'].value = d.link;
+      e['in_person'].checked = d.inperson === '1'; e['zoom'].checked = d.zoom === '1';
+      e['streamed'].checked = d.streamed === '1'; e['is_active'].checked = d.active === '1';
+    } else {
+      f.action = SCHED_ADD_URL;
+      document.getElementById('schedTitle').textContent = 'Add to schedule';
+      f.reset();
+      e['is_active'].checked = true;
+    }
+    openModal('schedModal');
+  }
+</script>
+{% endblock %}
