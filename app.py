@@ -1069,11 +1069,19 @@ def init_db():
     except Exception:
         pass
 
+    # Rename the giving category Women of Zion -> Blessed Women. This MUST come before the defaults below are
+    # seeded, otherwise a brand-new empty "Blessed Women" category would be created first and block the rename.
+    try:
+        _exec(db, "UPDATE finance_categories SET name='Blessed Women', description='Giving designated for the Blessed Women ministry' WHERE name='Women of Zion'")
+        db.commit()
+    except Exception as _e:            # a "Blessed Women" category already exists: leave both as they are
+        print(f"[rename] category skipped: {_e}")
+
     # Migration: seed giving categories for the other 4 ministry pages
     for cat_name, cat_desc, cat_color in [
         ('Teenagers\' Ministry', 'Giving designated for the Teenagers\' Ministry', '#2563eb'),
         ('Men of Valour',        'Giving designated for the Men of Valour ministry', '#334155'),
-        ('Women of Zion',        'Giving designated for the Women of Zion ministry', '#be185d'),
+        ('Blessed Women',        'Giving designated for the Blessed Women ministry', '#be185d'),
         ('Prayer Band',          'Giving designated for the Prayer Band ministry', '#0f766e'),
     ]:
         try:
@@ -1242,6 +1250,18 @@ def init_db():
     if not schedule_existed:
         _seed_service_schedule(db)
 
+    # Rename: Women of Zion -> Blessed Women. Updates data that already exists; harmless on every later start.
+    for _sql, _args in [
+            ("UPDATE events SET event_type='Blessed Women' WHERE event_type='Women of Zion'", ()),
+            ("UPDATE news_posts SET category='blessedwomen' WHERE category='zion'", ()),
+            ("UPDATE faq_entries SET answer=REPLACE(answer,'Women of Zion','Blessed Women') WHERE answer LIKE ?", ('%Women of Zion%',)),
+            ("UPDATE faq_entries SET question=REPLACE(question,'Women of Zion','Blessed Women') WHERE question LIKE ?", ('%Women of Zion%',)),
+            ("UPDATE faq_entries SET keywords=REPLACE(keywords,'Women of Zion','Blessed Women') WHERE keywords LIKE ?", ('%Women of Zion%',))]:
+        try:
+            _exec(db, _sql, _args)
+        except Exception as _e:        # e.g. a "Blessed Women" category already exists: leave it as is
+            print(f"[rename] skipped: {_e}")
+
     # Spiritual Development Training (see blueprints/training.py). Manuals are stored IN the
     # database (BLOB / BYTEA), because the server's own disk is wiped on every redeploy.
     training_existed = _table_exists(db, 'training_courses')
@@ -1360,7 +1380,7 @@ def init_db():
                  "choir sing singing music duty roster", 4),
                 ("Do you have a ministry for young adults or teens?",
                  "Yes! Visit the Ministries page to see Zoe Young Adults, Teenagers' Ministry, Men of "
-                 "Valour, Women of Zion and Prayer Band -- each has its own page with more detail.",
+                 "Valour, Blessed Women and Prayer Band -- each has its own page with more detail.",
                  "ministry ministries youth teen teenager young adult ", 5),
                 ("How do I reset or change my password?",
                  "If you're logged in, go to your Dashboard and tap \"Change Password.\" If you're locked "
@@ -5092,17 +5112,23 @@ def men_of_valour_page():
                             is_logged_in=('user_id' in session))
 
 
-@app.route('/ministries/women-of-zion')
-def women_of_zion_page():
-    """Public: Women of Zion ministry page -- same pattern as /ministries/zoe-young-adults."""
+@app.route('/ministries/blessed-women')
+def blessed_women_page():
+    """Public: Blessed Women ministry page (formerly Women of Zion) -- same pattern as /ministries/zoe-young-adults."""
     upcoming = query_db(
-        "SELECT * FROM events WHERE event_type='Women of Zion' AND event_date>=date('now') ORDER BY event_date ASC LIMIT 5")
+        "SELECT * FROM events WHERE event_type='Blessed Women' AND event_date>=date('now') ORDER BY event_date ASC LIMIT 5")
     posts = query_db(
-        "SELECT * FROM news_posts WHERE category='zion' AND is_published=1 ORDER BY created_at DESC LIMIT 5")
+        "SELECT * FROM news_posts WHERE category='blessedwomen' AND is_published=1 ORDER BY created_at DESC LIMIT 5")
     settings = get_church_settings()
-    return render_template('ministry_women_of_zion.html', upcoming=upcoming, posts=posts,
+    return render_template('ministry_blessed_women.html', upcoming=upcoming, posts=posts,
                             settings=settings,
                             is_logged_in=('user_id' in session))
+
+
+@app.route('/ministries/women-of-zion')
+def women_of_zion_page():
+    """The ministry was renamed Blessed Women; the old address keeps working."""
+    return redirect(url_for('blessed_women_page'), code=301)
 
 
 @app.route('/ministries/prayer-band')

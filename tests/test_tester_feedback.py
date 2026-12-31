@@ -209,7 +209,7 @@ class DockOnEveryPage(Base):
             from flask import url_for
             give = url_for('giving.give_page')
         return ['/contact', '/ministries', '/ministries/children', '/ministries/zoe-young-adults', '/ministries/teenagers',
-                '/ministries/men-of-valour', '/ministries/women-of-zion', '/ministries/prayer-band',
+                '/ministries/men-of-valour', '/ministries/blessed-women', '/ministries/prayer-band',
                 '/privacy', '/calendar', '/updates', give]
 
     def test_signed_in_members_keep_the_dock(self):
