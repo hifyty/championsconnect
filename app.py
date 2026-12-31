@@ -9,6 +9,9 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from datetime import datetime, date, timedelta, timezone
 from functools import wraps
+from html import escape as html_escape
+from finance_validation import (parse_amount, parse_iso_date, clean_text, clean_year,
+                                change_summary, SafeCsvWriter)
 
 try:
     from dotenv import load_dotenv
@@ -1681,10 +1684,10 @@ def signup():
               <div style="background:#fff;padding:28px;border:1px solid #e2e8f0;border-top:none;">
                 <h3 style="color:#1a2744;margin-top:0;">New member joined</h3>
                 <table style="width:100%;border-collapse:collapse;font-size:14px;">
-                  <tr><td style="padding:8px 0;color:#64748b;width:140px;">Name</td><td style="padding:8px 0;font-weight:700;">{first} {last}</td></tr>
-                  <tr><td style="padding:8px 0;color:#64748b;">Email</td><td style="padding:8px 0;">{email}</td></tr>
-                  <tr><td style="padding:8px 0;color:#64748b;">Phone</td><td style="padding:8px 0;">{phone or '—'}</td></tr>
-                  <tr><td style="padding:8px 0;color:#64748b;">Fellowship</td><td style="padding:8px 0;">{fellowship_name}</td></tr>
+                  <tr><td style="padding:8px 0;color:#64748b;width:140px;">Name</td><td style="padding:8px 0;font-weight:700;">{html_escape(first)} {html_escape(last)}</td></tr>
+                  <tr><td style="padding:8px 0;color:#64748b;">Email</td><td style="padding:8px 0;">{html_escape(email)}</td></tr>
+                  <tr><td style="padding:8px 0;color:#64748b;">Phone</td><td style="padding:8px 0;">{html_escape(phone) if phone else '—'}</td></tr>
+                  <tr><td style="padding:8px 0;color:#64748b;">Fellowship</td><td style="padding:8px 0;">{html_escape(fellowship_name or '')}</td></tr>
                 </table>
                 <p style="color:#64748b;font-size:13px;margin-top:16px;">
                   Member is active and can log in immediately.
@@ -1694,7 +1697,7 @@ def signup():
                 </a>
               </div>
               <div style="background:#f8f8f8;padding:14px 28px;border-radius:0 0 8px 8px;font-size:11px;color:#94a3b8;border:1px solid #e2e8f0;border-top:none;">
-                {cs['org_name']} · {cs['org_city']}
+                {html_escape(cs['org_name'] or '')} · {html_escape(cs['org_city'] or '')}
               </div>
             </div>"""
             # Send in the background: a slow mail server must never keep a new member waiting
@@ -2164,125 +2167,304 @@ def finance():
             my_donations=my_donations, my_total=my_total,
             this_year_total=this_year_total)
 
+MAX_IMPORT_BYTES = 2 * 1024 * 1024
+MAX_IMPORT_ROWS  = 5000
+DONATION_METHODS = ('cash', 'e-transfer', 'cheque', 'card', 'online', 'import', 'stripe')  # form offers the first five
+EXPENSE_METHODS  = ('cash', 'e-transfer', 'cheque', 'card', 'online')
+DONATION_FIELDS  = ('member_id', 'donor_name', 'amount', 'category_id', 'donation_date',
+                    'payment_method', 'reference_number', 'notes')
+
+
+def _optional_id(raw, table, label):
+    """'' -> (None, None); a number that exists in `table` -> (id, None); else (None, message)."""
+    raw = (raw or '').strip()
+    if not raw:
+        return None, None
+    try:
+        value = int(raw)
+    except ValueError:
+        return None, f'Please choose a {label} from the list.'
+    if not query_db(f"SELECT id FROM {table} WHERE id=?", [value], one=True):   # table name is internal, never user input
+        return None, f'That {label} could not be found.'
+    return value, None
+
+
+def _reason_required():
+    reason, err = clean_text(request.form.get('reason'), 'The reason', 200)
+    if not err and not reason:
+        err = 'Please give a short reason. It is kept in the audit log.'
+    return reason, err
+
+
+def _donation_form(editing=False):
+    """Check the donation form. Returns (clean_values, None) or (None, message)."""
+    amount, err = parse_amount(request.form.get('amount'))
+    if err: return None, err
+    when, err = parse_iso_date(request.form.get('donation_date'), allow_blank_today=not editing)
+    if err: return None, err
+    member_id, err = _optional_id(request.form.get('member_id'), 'members', 'member')
+    if err: return None, err
+    category_id, err = _optional_id(request.form.get('category_id'), 'finance_categories', 'category')
+    if err: return None, err
+    method = request.form.get('payment_method', 'cash')
+    if method not in DONATION_METHODS:
+        return None, 'Please choose a payment method from the list.'
+    donor_name, err = clean_text(request.form.get('donor_name'), 'The donor name', 120)
+    if err: return None, err
+    reference, err = clean_text(request.form.get('reference_number'), 'The reference number', 100)
+    if err: return None, err
+    notes, err = clean_text(request.form.get('notes'), 'Notes', 500)
+    if err: return None, err
+    return {'member_id': member_id, 'donor_name': donor_name, 'amount': amount, 'category_id': category_id,
+            'donation_date': when, 'payment_method': method, 'reference_number': reference, 'notes': notes}, None
+
+
+def _donation_label(d):
+    if d.get('member_id'):
+        m_ = query_db("SELECT first_name,last_name FROM members WHERE id=?", [d['member_id']], one=True)
+        if m_:
+            return f"{m_['first_name']} {m_['last_name']}"
+    return d.get('donor_name') or 'Anonymous donor'
+
+
+def _donation_summary(d):
+    ref = f", ref {d['reference_number']}" if d.get('reference_number') else ''
+    return f"${float(d['amount']):.2f} on {d['donation_date']} from {_donation_label(d)} ({d['payment_method']}{ref})"
+
+
 @app.route('/finance/donate', methods=['POST'])
 @finance_required
 def add_donation():
-    execute_db("""INSERT INTO donations (member_id,donor_name,amount,category_id,donation_date,payment_method,reference_number,notes,recorded_by)
-        VALUES (?,?,?,?,?,?,?,?,?)""", (
-        request.form.get('member_id') or None, request.form.get('donor_name') or None,
-        float(request.form.get('amount',0)), request.form.get('category_id') or None,
-        request.form.get('donation_date') or date.today().isoformat(),
-        request.form.get('payment_method','cash'), request.form.get('reference_number'),
-        request.form.get('notes'), session.get('user_id')))
-    audit('DONATION_ADDED', 'donation', None, None, f"${request.form.get('amount','?')} recorded")
-    flash('Donation recorded!','success'); return redirect(url_for('finance'))
+    v, err = _donation_form()
+    if err:
+        flash(err, 'danger')
+        return redirect(url_for('finance'))
+    new_id = execute_db_get_id(
+        """INSERT INTO donations (member_id,donor_name,amount,category_id,donation_date,payment_method,reference_number,notes,recorded_by)
+           VALUES (?,?,?,?,?,?,?,?,?)""",
+        (v['member_id'], v['donor_name'], v['amount'], v['category_id'], v['donation_date'],
+         v['payment_method'], v['reference_number'], v['notes'], session.get('user_id')))
+    audit('DONATION_ADDED', 'donation', new_id, _donation_label(v), _donation_summary(v))
+    flash('Donation recorded!', 'success')
+    return redirect(url_for('finance'))
 
 @app.route('/finance/donation/<int:donation_id>/edit', methods=['POST'])
 @finance_required
 def edit_donation(donation_id):
+    old = query_db("SELECT * FROM donations WHERE id=?", [donation_id], one=True)
+    if not old:
+        flash('That donation could not be found.', 'danger')
+        return redirect(url_for('finance'))
+    reason, err = _reason_required()
+    if err:
+        flash(err, 'danger')
+        return redirect(url_for('finance'))
+    v, err = _donation_form(editing=True)
+    if err:
+        flash(err, 'danger')
+        return redirect(url_for('finance'))
     execute_db("""UPDATE donations SET member_id=?,donor_name=?,amount=?,category_id=?,
-        donation_date=?,payment_method=?,reference_number=?,notes=? WHERE id=?""", (
-        request.form.get('member_id') or None, request.form.get('donor_name') or None,
-        float(request.form.get('amount',0)), request.form.get('category_id') or None,
-        request.form.get('donation_date'), request.form.get('payment_method','cash'),
-        request.form.get('reference_number'), request.form.get('notes'), donation_id))
-    flash('Donation updated!','success'); return redirect(url_for('finance'))
+        donation_date=?,payment_method=?,reference_number=?,notes=? WHERE id=?""",
+        (v['member_id'], v['donor_name'], v['amount'], v['category_id'], v['donation_date'],
+         v['payment_method'], v['reference_number'], v['notes'], donation_id))
+    audit('DONATION_EDITED', 'donation', donation_id, _donation_label(v),
+          f"Reason: {reason}. Changed: {change_summary(dict(old), v, DONATION_FIELDS)}")
+    flash('Donation updated. The change and your reason were saved in the audit log.', 'success')
+    return redirect(url_for('finance'))
 
 @app.route('/finance/donation/<int:donation_id>/delete', methods=['POST'])
 @finance_required
 def delete_donation(donation_id):
+    old = query_db("SELECT * FROM donations WHERE id=?", [donation_id], one=True)
+    if not old:
+        flash('That donation could not be found.', 'danger')
+        return redirect(url_for('finance'))
+    reason, err = _reason_required()
+    if err:
+        flash(err, 'danger')
+        return redirect(url_for('finance'))
+    old = dict(old)
+    # Written BEFORE the delete, with the full record, so a deleted gift can always be reconstructed.
+    audit('DONATION_DELETED', 'donation', donation_id, _donation_label(old),
+          f"Reason: {reason}. Record deleted: {_donation_summary(old)}; category_id={old.get('category_id')}; notes={old.get('notes') or '(none)'}")
     execute_db("DELETE FROM donations WHERE id=?", [donation_id])
-    flash('Donation deleted.','info'); return redirect(url_for('finance'))
+    flash('Donation deleted. The record and your reason were saved in the audit log.', 'info')
+    return redirect(url_for('finance'))
 
 @app.route('/finance/expense', methods=['POST'])
 @finance_required
 def add_expense():
-    execute_db("""INSERT INTO expenses (category_id,description,amount,expense_date,payment_method,receipt_number,notes,approved_by)
-        VALUES (?,?,?,?,?,?,?,?)""", (
-        request.form.get('category_id') or None, request.form.get('description'),
-        float(request.form.get('amount',0)), request.form.get('expense_date') or date.today().isoformat(),
-        request.form.get('payment_method','cash'), request.form.get('receipt_number'),
-        request.form.get('notes'), session.get('user_id')))
-    flash('Expense recorded.','success'); return redirect(url_for('finance'))
+    desc, err = clean_text(request.form.get('description'), 'The description', 200)
+    if not err and not desc:
+        err = 'Please describe the expense.'
+    amount = when = category_id = receipt_no = notes = None
+    if not err:
+        amount, err = parse_amount(request.form.get('amount'))
+    if not err:
+        when, err = parse_iso_date(request.form.get('expense_date'), allow_blank_today=True)
+    if not err:
+        category_id, err = _optional_id(request.form.get('category_id'), 'finance_categories', 'category')
+    method = request.form.get('payment_method', 'cash')
+    if not err and method not in EXPENSE_METHODS:
+        err = 'Please choose a payment method from the list.'
+    if not err:
+        receipt_no, err = clean_text(request.form.get('receipt_number'), 'The receipt number', 100)
+    if not err:
+        notes, err = clean_text(request.form.get('notes'), 'Notes', 500)
+    if err:
+        flash(err, 'danger')
+        return redirect(url_for('finance'))
+    new_id = execute_db_get_id(
+        """INSERT INTO expenses (category_id,description,amount,expense_date,payment_method,receipt_number,notes,approved_by)
+           VALUES (?,?,?,?,?,?,?,?)""",
+        (category_id, desc, amount, when, method, receipt_no, notes, session.get('user_id')))
+    audit('EXPENSE_ADDED', 'expense', new_id, desc, f"${amount:.2f} on {when} ({method})")
+    flash('Expense recorded.', 'success')
+    return redirect(url_for('finance'))
 
 @app.route('/finance/expense/<int:expense_id>/delete', methods=['POST'])
 @finance_required
 def delete_expense(expense_id):
+    old = query_db("SELECT * FROM expenses WHERE id=?", [expense_id], one=True)
+    if not old:
+        flash('That expense could not be found.', 'danger')
+        return redirect(url_for('finance'))
+    reason, err = _reason_required()
+    if err:
+        flash(err, 'danger')
+        return redirect(url_for('finance'))
+    old = dict(old)
+    audit('EXPENSE_DELETED', 'expense', expense_id, old.get('description'),
+          f"Reason: {reason}. Record deleted: ${float(old['amount']):.2f} on {old['expense_date']} ({old.get('payment_method')}); notes={old.get('notes') or '(none)'}")
     execute_db("DELETE FROM expenses WHERE id=?", [expense_id])
-    flash('Expense deleted.','info'); return redirect(url_for('finance'))
+    flash('Expense deleted. The record and your reason were saved in the audit log.', 'info')
+    return redirect(url_for('finance'))
 
 @app.route('/finance/import', methods=['GET','POST'])
 @finance_required
 def finance_import():
-    """Import donations from CSV — QuickBooks export format supported"""
+    """Import donations from a CSV (generic format, or a QuickBooks export).
+
+    Built so a bad file cannot quietly damage anyone's tax receipt:
+      * a gift is credited to a member only on an EXACT email match, or an exact full-name
+        match that is unique -- otherwise it is saved under the donor name for you to assign
+      * negative amounts (refunds) are NOT turned into donations; they are listed for review
+      * rows with an unreadable date or amount are listed, not saved
+      * a row already imported earlier is skipped, so uploading the same file twice is safe
+      * the whole import is written to the audit log
+    """
+    import csv, io
+    from collections import Counter
     results = None
     if request.method == 'POST':
         file = request.files.get('csv_file')
-        import_type = request.form.get('import_type','generic')
-        if not file or not file.filename.endswith('.csv'):
-            flash('Please upload a CSV file.','danger')
+        import_type = request.form.get('import_type', 'generic')
+        if not file or not (file.filename or '').lower().endswith('.csv'):
+            flash('Please upload a CSV file.', 'danger')
             return redirect(url_for('finance_import'))
-        import csv, io
-        content = file.read().decode('utf-8-sig')  # utf-8-sig strips BOM from QB exports
-        reader  = csv.DictReader(io.StringIO(content))
-        rows    = list(reader)
-        imported = 0; skipped = 0; errors = []
+        raw = file.read(MAX_IMPORT_BYTES + 1)
+        if len(raw) > MAX_IMPORT_BYTES:
+            flash('That file is too large (the limit is 2 MB).', 'danger')
+            return redirect(url_for('finance_import'))
+        try:
+            content = raw.decode('utf-8-sig')      # utf-8-sig strips the BOM QuickBooks adds
+        except UnicodeDecodeError:
+            flash('Could not read that file. Please save it as CSV (UTF-8) and try again.', 'danger')
+            return redirect(url_for('finance_import'))
+        rows = list(csv.DictReader(io.StringIO(content)))
+        if len(rows) > MAX_IMPORT_ROWS:
+            flash(f'That file has too many rows (the limit is {MAX_IMPORT_ROWS}). Please split it.', 'danger')
+            return redirect(url_for('finance_import'))
+
         categories = {c['name'].lower(): c['id'] for c in query_db("SELECT * FROM finance_categories")}
-        members_by_email = {m['email'].lower(): m['id'] for m in query_db("SELECT id,email FROM members WHERE email IS NOT NULL") if m['email']}
+        by_email, by_name = {}, {}
+        for mem in query_db("SELECT id, first_name, last_name, email FROM members"):
+            if mem['email']:
+                by_email[mem['email'].strip().lower()] = mem['id']
+            by_name.setdefault(f"{mem['first_name']} {mem['last_name']}".strip().lower(), []).append(mem['id'])
+        # what is already in the database from earlier imports (to spot a file uploaded twice)
+        already = Counter(
+            (r['donation_date'], round(float(r['amount']), 2), (r['donor_name'] or '').strip().lower(), (r['notes'] or '').strip().lower())
+            for r in query_db("SELECT donation_date, amount, donor_name, notes FROM donations WHERE payment_method='import'"))
 
+        imported = skipped = duplicates = unmatched = 0
+        errors = []
         for i, row in enumerate(rows):
+            line = i + 2
             try:
-                # QuickBooks column mapping
+                row = {(k or '').strip(): (v or '').strip() for k, v in row.items()}
                 if import_type == 'quickbooks':
-                    amount_str = row.get('Amount','0').replace('$','').replace(',','').strip()
-                    amount     = abs(float(amount_str)) if amount_str else 0
-                    don_date   = row.get('Date','') or row.get('Txn Date','')
-                    donor_name = row.get('Name','') or row.get('Customer','')
-                    memo       = row.get('Memo','') or row.get('Description','')
-                    cat_name   = row.get('Account','') or row.get('Class','')
+                    amount_str = row.get('Amount', '')
+                    don_date   = row.get('Date', '') or row.get('Txn Date', '')
+                    donor_name = row.get('Name', '') or row.get('Customer', '')
+                    memo       = row.get('Memo', '') or row.get('Description', '')
+                    cat_name   = row.get('Account', '') or row.get('Class', '')
+                    email      = row.get('Email', '')
                 else:
-                    # Generic CSV
-                    amount_str = row.get('amount','0').replace('$','').replace(',','').strip()
-                    amount     = abs(float(amount_str)) if amount_str else 0
-                    don_date   = row.get('date','') or row.get('donation_date','')
-                    donor_name = row.get('donor_name','') or row.get('name','')
-                    memo       = row.get('notes','') or row.get('memo','')
-                    cat_name   = row.get('category','')
+                    amount_str = row.get('amount', '')
+                    don_date   = row.get('date', '') or row.get('donation_date', '')
+                    donor_name = row.get('donor_name', '') or row.get('name', '')
+                    memo       = row.get('notes', '') or row.get('memo', '')
+                    cat_name   = row.get('category', '')
+                    email      = row.get('email', '') or row.get('donor_email', '')
 
-                if not amount or not don_date:
+                if not amount_str and not don_date:
+                    skipped += 1; continue                                     # empty line
+                if amount_str.replace('$', '').replace(',', '').strip().startswith('-'):
+                    errors.append(f"Row {line}: negative amount ({amount_str}) looks like a refund -- not imported. Handle it by hand.")
+                    skipped += 1; continue
+                amount, err = parse_amount(amount_str)
+                if err:
+                    errors.append(f"Row {line}: {err} (amount was '{amount_str}') -- not imported.")
+                    skipped += 1; continue
+                parsed_date = None
+                for fmt in ('%Y-%m-%d', '%m/%d/%Y', '%d/%m/%Y', '%Y/%m/%d'):
+                    try:
+                        parsed_date = datetime.strptime(don_date, fmt).strftime('%Y-%m-%d')
+                        break
+                    except ValueError:
+                        pass
+                if not parsed_date:
+                    errors.append(f"Row {line}: could not read the date '{don_date}' -- not imported.")
+                    skipped += 1; continue
+                if len(donor_name) > 120 or len(memo) > 500:
+                    errors.append(f"Row {line}: donor name or notes too long -- not imported.")
                     skipped += 1; continue
 
-                # Match category
                 cat_id = None
-                for k,v in categories.items():
-                    if k in cat_name.lower():
+                for k, v in categories.items():
+                    if cat_name and k in cat_name.lower():
                         cat_id = v; break
 
-                # Match member by name
-                member_id = None
-                email_key = donor_name.lower().replace(' ','') if donor_name else ''
-                for em, mid in members_by_email.items():
-                    if em.split('@')[0] in email_key or email_key in em:
-                        member_id = mid; break
+                member_id = by_email.get(email.lower()) if email else None
+                if member_id is None and donor_name:
+                    candidates = by_name.get(donor_name.strip().lower(), [])
+                    if len(candidates) == 1:
+                        member_id = candidates[0]
+                if member_id is None:
+                    unmatched += 1
 
-                # Parse date — handle QB format MM/DD/YYYY
-                from datetime import datetime as dt
-                for fmt in ('%m/%d/%Y','%Y-%m-%d','%d/%m/%Y','%Y/%m/%d'):
-                    try:
-                        don_date = dt.strptime(don_date.strip(), fmt).strftime('%Y-%m-%d')
-                        break
-                    except: pass
+                key = (parsed_date, round(amount, 2), donor_name.strip().lower(), memo.strip().lower())
+                if already[key] > 0:
+                    already[key] -= 1
+                    duplicates += 1; continue
 
                 execute_db("""INSERT INTO donations (member_id,donor_name,amount,category_id,donation_date,payment_method,notes,recorded_by)
                     VALUES (?,?,?,?,?,?,?,?)""",
-                    (member_id, donor_name or None, amount, cat_id, don_date, 'import', memo, session.get('user_id')))
+                    (member_id, donor_name or None, amount, cat_id, parsed_date, 'import', memo or None, session.get('user_id')))
                 imported += 1
             except Exception as e:
-                errors.append(f"Row {i+2}: {e}")
+                errors.append(f"Row {line}: {e}")
+                skipped += 1
 
-        results = {'imported': imported, 'skipped': skipped, 'errors': errors[:10], 'total': len(rows)}
+        audit('DONATIONS_IMPORTED', 'donation', None, file.filename,
+              f"{imported} imported, {duplicates} already imported (skipped), {skipped} not imported, {unmatched} saved without a member")
+        results = {'imported': imported, 'skipped': skipped + duplicates, 'duplicates': duplicates,
+                   'unmatched': unmatched, 'errors': errors[:25], 'total': len(rows)}
         if imported:
-            flash(f"✅ Imported {imported} donations successfully!", 'success')
+            flash(f"✅ Imported {imported} donations. {unmatched} were saved without a member and need to be assigned on the Finance page.", 'success')
+        elif duplicates and not skipped:
+            flash('Nothing new to import: every row in that file was already imported.', 'info')
     return render_template('finance_import.html', results=results)
 
 
@@ -2635,7 +2817,7 @@ def _send_reset_email(to_email, first_name, link):
       <h1 style="color:#c9a84c;margin:0;font-size:22px;">Champions Connect</h1>
     </div>
     <div style="padding:28px;background:#ffffff;border:1px solid #f0ece0;">
-      <p>Hi {first_name},</p>
+      <p>Hi {html_escape(first_name)},</p>
       <p>We received a request to reset the password for your Champions Connect account.
          Click the button below to choose a new password. This link works once and expires in {RESET_TOKEN_TTL_MIN} minutes.</p>
       <p style="text-align:center;margin:28px 0;">
@@ -2645,7 +2827,7 @@ def _send_reset_email(to_email, first_name, link):
          <span style="word-break:break-all;">{link}</span></p>
       <p style="font-size:13px;color:#64748b;">If you didn't ask for this, you can ignore this email &mdash; your password won't change.</p>
     </div>
-    <div style="background:#f0ece0;padding:12px;font-size:11px;color:#64748b;text-align:center;">{org}</div>
+    <div style="background:#f0ece0;padding:12px;font-size:11px;color:#64748b;text-align:center;">{html_escape(org)}</div>
     </body></html>"""
     ok = send_notification_email([to_email], 'Reset your Champions Connect password', html)
     if not ok:
@@ -2796,7 +2978,7 @@ def donation_receipt(member_id):
         if not my_member or my_member['id'] != member_id:
             flash('Access denied.', 'danger')
             return redirect(url_for('member_portal'))
-    year = request.args.get('year', str(datetime.now().year))
+    year = clean_year(request.args.get('year'))
     donations = query_db("""
         SELECT d.*, fc.name as category_name FROM donations d
         LEFT JOIN finance_categories fc ON d.category_id=fc.id
@@ -2842,7 +3024,7 @@ def donation_receipt_pdf(member_id):
             flash('Access denied.', 'danger')
             return redirect(url_for('member_portal'))
 
-    year = request.args.get('year', str(datetime.now().year))
+    year = clean_year(request.args.get('year'))
     donations = query_db("""SELECT d.*, fc.name as category_name FROM donations d
         LEFT JOIN finance_categories fc ON d.category_id=fc.id
         WHERE d.member_id=? AND strftime('%Y',d.donation_date)=?
@@ -3045,7 +3227,7 @@ def export_members():
     import csv, io
     members = query_db("SELECT * FROM members ORDER BY last_name,first_name")
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
     writer.writerow(['First Name','Last Name','Email','Phone','Voice Part','Section',
                      'Status','Join Date','Address','Date of Birth','Emergency Contact','Emergency Phone','Notes'])
     for m in members:
@@ -3061,7 +3243,7 @@ def export_members():
 @finance_required
 def export_donations():
     import csv, io
-    year = request.args.get('year', datetime.now().year)
+    year = clean_year(request.args.get('year'))
     donations = query_db("""
         SELECT d.donation_date, m.first_name, m.last_name, d.donor_name,
                fc.name as category, d.amount, d.payment_method, d.reference_number, d.notes
@@ -3071,12 +3253,13 @@ def export_donations():
         WHERE strftime('%Y',d.donation_date)=?
         ORDER BY d.donation_date""", [str(year)])
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
     writer.writerow(['Date','First Name','Last Name','Donor Name','Category','Amount','Payment Method','Reference','Notes'])
     for d in donations:
         writer.writerow([d['donation_date'],d['first_name'],d['last_name'],
                          d['donor_name'],d['category'],f"{d['amount']:.2f}",
                          d['payment_method'],d['reference_number'],d['notes']])
+    audit('DONATIONS_EXPORTED', 'donation', None, None, f'Year {year}: {len(donations)} rows downloaded')
     from flask import Response
     return Response(output.getvalue(), mimetype='text/csv',
         headers={'Content-Disposition': f'attachment;filename=champions_connect_donations_{year}.csv'})
@@ -3091,7 +3274,7 @@ def export_roster():
         WHERE dr.scheduled_date >= date('now')
         ORDER BY dr.scheduled_date,dr.duty_type""")
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
     writer.writerow(['Date','Duty','Service','First Name','Last Name','Voice Part','Status','Notes'])
     for d in duties:
         writer.writerow([d['scheduled_date'],d['duty_type'],d['service_type'],
@@ -3156,12 +3339,12 @@ def send_reminder_now():
                 </div>
                 <div style="padding:28px;background:#fff;">
                     <h2>Duty Reminder 📋</h2>
-                    <p>Hi <strong>{duty['first_name']}</strong>,</p>
+                    <p>Hi <strong>{html_escape(duty['first_name'])}</strong>,</p>
                     <p>This is a reminder that you are scheduled for:</p>
                     <div style="background:#f0ece0;border-left:4px solid #c9a84c;padding:16px;margin:16px 0;border-radius:6px;">
-                        <strong style="font-size:1.1rem;">{duty['duty_type']}</strong><br>
+                        <strong style="font-size:1.1rem;">{html_escape(duty['duty_type'])}</strong><br>
                         📅 <strong>{duty['scheduled_date']}</strong><br>
-                        ⛪ {duty['service_type'] or 'Sunday Service'}
+                        ⛪ {html_escape(duty['service_type'] or 'Sunday Service')}
                     </div>
                     <p>Please confirm your availability. God bless you! 🙏</p>
                 </div>
@@ -3958,7 +4141,7 @@ def social_feed_json():
 @finance_required
 def send_all_receipts():
     """Send annual donation receipts to all members with donations that year"""
-    year = request.form.get('year', datetime.now().year)
+    year = clean_year(request.form.get('year'))
     settings = query_db("SELECT * FROM email_settings LIMIT 1", one=True)
     if not email_is_configured(settings):
         flash('Email sending is not set up yet — ask a super admin to finish Email Settings.', 'danger')
@@ -3977,14 +4160,14 @@ def send_all_receipts():
             WHERE d.member_id=? AND strftime('%Y',d.donation_date)=?
             ORDER BY d.donation_date""", [m['id'], str(year)])
         total = sum(d['amount'] for d in donations)
-        rows = ''.join([f"<tr><td>{d['donation_date']}</td><td>{d['cat'] or 'General'}</td><td style='text-align:right'>${d['amount']:.2f}</td></tr>" for d in donations])
+        rows = ''.join([f"<tr><td>{d['donation_date']}</td><td>{html_escape(d['cat'] or 'General')}</td><td style='text-align:right'>${d['amount']:.2f}</td></tr>" for d in donations])
         html = f"""<html><body style="font-family:Georgia,serif;max-width:640px;margin:auto;">
         <div style="background:#1a2744;padding:24px;text-align:center;">
             <h1 style="color:#c9a84c;margin:0;">Champions Connect</h1>
             <p style="color:rgba(255,255,255,.6);margin:4px 0 0;">Annual Donation Receipt — {year}</p>
         </div>
         <div style="padding:28px;background:#fff;">
-            <p>Dear <strong>{m['first_name']}</strong>,</p>
+            <p>Dear <strong>{html_escape(m['first_name'])}</strong>,</p>
             <p>Thank you for your generous giving in {year}. Please find your official donation statement below.</p>
             <table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;">
                 <thead><tr style="background:#f0ece0;"><th style="padding:8px;text-align:left;">Date</th><th style="padding:8px;text-align:left;">Category</th><th style="padding:8px;text-align:right;">Amount</th></tr></thead>

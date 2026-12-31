@@ -300,3 +300,21 @@ reminders) goes through one place, `deliver_email()` in `app.py`:
 * Either way no connection waits longer than 10 seconds, and the "new member"
   email after signup is sent in the background so a slow mail server can never
   leave a new member on a blank page.
+
+## Finance controls (tithes, offerings, receipts)
+
+* **Input checks** (`finance_validation.py`): amounts must be plain positive numbers
+  (no negatives, nan/inf, more than 2 decimals, or absurd sizes); dates must be real,
+  not in the future; members/categories must exist. A bad value shows a message and
+  saves nothing -- it never crashes or stores junk.
+* **Audit trail:** adding, editing and deleting a donation or expense is written to the
+  audit log. Edits and deletes REQUIRE a reason; the log keeps the before/after values
+  (edit) or the whole record (delete). Exports and CSV imports are logged too.
+* **CSV import:** nothing is guessed. A gift is credited to a member only on an exact
+  email match or a unique exact full-name match; otherwise it is saved under the donor
+  name and flagged. Refunds (negative amounts), bad dates and bad amounts are listed, not
+  imported, and re-uploading the same file adds nothing.
+* **CSV exports** neutralise spreadsheet formulas (a name like `=HYPERLINK(...)`).
+* **Stripe webhook** refuses every event unless `STRIPE_WEBHOOK_SECRET` is set and the
+  signature matches. Set BOTH `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`.
+* Tests: `tests/test_finance_controls.py`.

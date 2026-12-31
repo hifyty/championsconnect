@@ -108,12 +108,11 @@ def give_checkout():
         flash('Your login is not linked to a member profile yet -- ask an admin to link it.', 'danger')
         return redirect(url_for('giving.give_page'))
 
-    try:
-        amount = float(request.form.get('amount', 0))
-    except ValueError:
-        amount = 0
-    if amount <= 0:
-        flash('Enter an amount greater than $0.', 'danger')
+    from finance_validation import parse_amount
+    from decimal import Decimal
+    amount, amount_err = parse_amount(request.form.get('amount'), minimum=Decimal('1.00'), maximum=Decimal('100000'))
+    if amount_err:
+        flash(amount_err, 'danger')
         return redirect(url_for('giving.give_page'))
 
     # Guests can only give once -- monthly giving needs an account to manage
@@ -215,15 +214,15 @@ def give_webhook():
     sig_header = request.headers.get('Stripe-Signature', '')
     webhook_secret = os.environ.get('STRIPE_WEBHOOK_SECRET')
 
+    if not webhook_secret:
+        # Never process an unsigned event: anyone on the internet could POST a fake
+        # "payment completed" message and put a gift on a member's tax receipt.
+        return ('Webhook secret not configured', 503)
     try:
-        if webhook_secret:
-            stripe.Webhook.construct_event(payload, sig_header, webhook_secret)  # raises if invalid; return value unused
-        # No webhook secret configured yet -- accept unverified during
-        # initial setup only. Once STRIPE_WEBHOOK_SECRET is set (it should
-        # be, before going live) every event is verified above.
+        stripe.Webhook.construct_event(payload, sig_header, webhook_secret)  # raises if the signature is wrong
         event = json.loads(payload)
-    except Exception as e:
-        return (f'Webhook error: {e}', 400)
+    except Exception:
+        return ('Webhook error: invalid signature or payload', 400)
 
     event_type = event.get('type')
     data_object = event.get('data', {}).get('object', {})

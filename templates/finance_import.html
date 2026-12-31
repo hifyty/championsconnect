@@ -27,10 +27,25 @@
           <div style="font-size:1.8rem;font-weight:700;color:var(--slate);">{{ results.total }}</div>
           <div class="fs-sm text-slate">Total Rows</div>
         </div>
+        {% if results.duplicates %}
+        <div style="text-align:center;">
+          <div style="font-size:1.8rem;font-weight:700;color:var(--slate);">{{ results.duplicates }}</div>
+          <div class="fs-sm text-slate">Already imported</div>
+        </div>
+        {% endif %}
+        {% if results.unmatched %}
+        <div style="text-align:center;">
+          <div style="font-size:1.8rem;font-weight:700;color:var(--warning);">{{ results.unmatched }}</div>
+          <div class="fs-sm text-slate">Saved without a member</div>
+        </div>
+        {% endif %}
       </div>
+      {% if results.unmatched %}
+      <p class="fs-sm text-slate" style="margin-bottom:12px;">Gifts are only credited to a member when the email (or full name) matches exactly one member. The others were saved under the donor name; open each on the Finance page and choose the member so it appears on their tax receipt.</p>
+      {% endif %}
       {% if results.errors %}
       <div style="background:#fef2f2;border-radius:7px;padding:12px;font-size:0.78rem;color:#991b1b;">
-        <strong>Errors (first 10):</strong>
+        <strong>Rows that need your attention (first 25):</strong>
         {% for e in results.errors %}
         <div>{{ e }}</div>
         {% endfor %}
