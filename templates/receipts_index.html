@@ -27,12 +27,13 @@
 </div></div>
 {% endif %}
 
-{% if unattached.n or bad or no_address %}
+{% if unattached.n or bad or no_address or excluded.n %}
 <div class="card mb-2" style="border-left:5px solid #f59e0b;"><div class="card-body" style="font-size:0.88rem;">
   <div style="font-weight:700;color:#92400e;margin-bottom:6px;">📋 Check these before issuing {{ year }} receipts</div>
   <ul style="margin:0 0 0 18px;">
     {% if unattached.n %}<li><strong>{{ unattached.n }} gift{{ '' if unattached.n == 1 else 's' }} (${{ '%.2f'|format(unattached.total) }}) aren't linked to a member</strong>, so they can't get a receipt. Open them on the Finance page and choose the member.</li>{% endif %}
     {% if no_address %}<li><strong>{{ no_address }} donor{{ '' if no_address == 1 else 's' }} have no address</strong> on file. CRA requires the donor's address on the receipt. Add it in the Member Directory.</li>{% endif %}
+    {% if excluded.n %}<li><strong>{{ excluded.n }} gift{{ '' if excluded.n == 1 else 's' }} (${{ '%.2f'|format(excluded.total) }}) are in categories marked “not on tax receipts”</strong> and are left off. Change that under <a href="{{ url_for('categories.index') }}">Categories</a> if it's wrong.</li>{% endif %}
     {% for b in bad %}<li>Gift #{{ b.id }} ({{ b.donor }}): {{ b.reasons }}. It is left off every receipt until it's fixed.</li>{% endfor %}
   </ul>
 </div></div>

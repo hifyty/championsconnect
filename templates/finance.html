@@ -7,6 +7,7 @@
 <button class="btn btn-gold" onclick="openModal('addDonationModal')">+ Record Donation</button>
 <button class="btn btn-outline" onclick="openModal('addExpenseModal')">+ Add Expense</button>
 <a href="{{ url_for('receipts.index') }}" class="btn btn-outline">🧾 Official Receipts</a>
+<a href="{{ url_for('categories.index') }}" class="btn btn-outline">🏷 Categories</a>
 <a href="{{ url_for('finance_import') }}" class="btn btn-outline">📥 Import</a>
 <a href="{{ url_for('export_donations') }}" class="btn btn-outline">📤 Export CSV</a>
 {% endif %}
@@ -186,8 +187,8 @@
             <label>Category</label>
             <select id="editDonCat" name="category_id">
               <option value="">— Uncategorized —</option>
-              {% for cat in categories %}
-              <option value="{{ cat.id }}">{{ cat.name }}</option>
+              {% for cat in edit_categories %}
+              <option value="{{ cat.id }}">{{ cat.name }}{% if not cat.is_active %} (hidden){% endif %}</option>
               {% endfor %}
             </select>
           </div>
@@ -322,7 +323,7 @@
             <label>Category</label>
             <select name="category_id">
               <option value="">— Uncategorized —</option>
-              {% for cat in categories %}
+              {% for cat in expense_categories %}
               <option value="{{ cat.id }}">{{ cat.name }}</option>
               {% endfor %}
             </select>

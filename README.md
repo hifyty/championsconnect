@@ -399,3 +399,18 @@ sections.
 * Local development: debug mode and listening on all addresses are off unless `FLASK_DEBUG=1` / `HOST=0.0.0.0`.
 * Set `SECRET_KEY` in the environment; the app warns at start-up if it is missing.
 * Tests: `tests/test_security.py`. The test suite never contacts a real mail server or web service.
+
+## Giving & expense categories
+
+Finance admins manage the categories under **Finance > Categories**: add (for example *Building Project*),
+rename, hide, or delete a category that has never been used.
+
+* Each category is for **Giving**, **Expenses** or **Both**, and only appears in the dropdowns it is meant for (and on the
+  online Give page, for giving categories).
+* **Hide, don't delete:** a hidden category stops being offered for new entries, while every earlier gift, expense,
+  report and receipt keeps showing it. An existing gift may keep its hidden category when edited.
+* **On tax receipts:** untick for money that isn't a charitable gift (for example dues that pay for a benefit). Gifts in such
+  a category are left off official receipts, and the Receipts page says how many. Please have your treasurer or accountant
+  decide which categories qualify. Changing it after receipts are issued flags those receipts as out of date.
+* Renaming applies from now on; receipts already issued keep the name they were issued with. Every change is audit-logged.
+* Code: `blueprints/categories.py`; tests: `tests/test_categories.py`.

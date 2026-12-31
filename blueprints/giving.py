@@ -72,7 +72,7 @@ def give_page():
     one-time gift. Recurring/monthly giving stays account-only since
     managing a subscription later needs somewhere for it to live."""
     from app import query_db, get_church_settings
-    categories = query_db("SELECT * FROM finance_categories ORDER BY name")
+    categories = query_db("SELECT * FROM finance_categories WHERE is_active=1 AND kind IN ('giving','both') ORDER BY name")
     settings = get_church_settings()
     member = _get_current_member()
     if 'user_id' in session and not member:
@@ -120,7 +120,10 @@ def give_checkout():
     # don't trust the 'frequency' field for a guest even if it were tampered.
     frequency = 'once' if is_guest else request.form.get('frequency', 'once')
     category_id = request.form.get('category_id') or None
-    category = query_db("SELECT * FROM finance_categories WHERE id=?", [category_id], one=True) if category_id else None
+    category = query_db("SELECT * FROM finance_categories WHERE id=? AND is_active=1 AND kind IN ('giving','both')", [category_id], one=True) if category_id else None
+    if category_id and not category:
+        flash('Please choose a giving category from the list.', 'danger')
+        return redirect(url_for('giving.give_page'))
     category_name = category['name'] if category else 'General Giving'
 
     stripe = _get_stripe()

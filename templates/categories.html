@@ -1,0 +1,77 @@
+{% extends 'base.html' %}
+{% block title %}Giving categories{% endblock %}
+{% block page_title %}🏷 Giving &amp; expense categories{% endblock %}
+{% block topbar_actions %}
+<a href="{{ url_for('finance') }}" class="btn btn-outline">← Finance</a>
+<button class="btn btn-gold" onclick="openCat()">+ New category</button>
+{% endblock %}
+{% block content %}
+<p style="color:var(--slate);font-size:0.9rem;margin-bottom:16px;">
+  These are the choices offered when recording a gift or expense and when members give online (for example Tithes, Offerings, Building Project).
+  <strong>Hide</strong> a category to stop it being used for new entries while keeping all its history. Untick <strong>On tax receipts</strong> for money that is
+  not a charitable gift (for example dues that pay for a benefit); please have your treasurer or accountant decide which categories qualify.
+</p>
+<div class="card"><div class="card-body" style="padding:0;">
+  {% for c in rows %}
+  <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:13px 20px;{% if not loop.last %}border-bottom:1px solid #f1f1f1;{% endif %}{% if not c.is_active %}opacity:.55;{% endif %}">
+    <span style="width:14px;height:14px;border-radius:50%;background:{{ c.color or '#94a3b8' }};flex-shrink:0;"></span>
+    <div style="flex:1;min-width:220px;">
+      <div style="font-weight:700;color:var(--navy);">{{ c.name }}
+        {% if not c.is_active %}<span class="badge badge-inactive">Hidden</span>{% endif %}
+        <span class="badge badge-info">{{ labels[c.kind or 'both'] }}</span>
+        {% if not c.receiptable %}<span class="badge badge-scheduled" style="background:#fef3c7;color:#92400e;">Not on tax receipts</span>{% endif %}</div>
+      <div style="color:var(--slate);font-size:0.8rem;">{{ c.description or 'No description' }} · {{ c.gifts }} gift{{ '' if c.gifts == 1 else 's' }}, {{ c.expenses }} expense{{ '' if c.expenses == 1 else 's' }}</div>
+    </div>
+    <button class="btn btn-xs btn-outline" type="button" onclick="openCat(this)"
+            data-action="{{ url_for('categories.edit', cat_id=c.id) }}" data-name="{{ c.name }}" data-desc="{{ c.description or '' }}"
+            data-color="{{ c.color or '#6366f1' }}" data-kind="{{ c.kind or 'both' }}" data-rec="{{ 1 if c.receiptable else 0 }}">Edit</button>
+    <form method="POST" action="{{ url_for('categories.toggle', cat_id=c.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-xs btn-outline">{{ 'Hide' if c.is_active else 'Show' }}</button></form>
+    {% if not c.gifts and not c.expenses %}
+    <form method="POST" action="{{ url_for('categories.delete', cat_id=c.id) }}" onsubmit="return confirm('Delete this category?');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-xs btn-danger">Delete</button></form>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="empty-state" style="padding:28px;"><p>No categories yet.</p></div>
+  {% endfor %}
+</div></div>
+
+<div class="modal-overlay" id="catModal">
+  <div class="modal" style="max-width:500px;">
+    <div class="modal-header"><div class="modal-title" id="catTitle">New category</div><button class="modal-close" onclick="closeModal('catModal')">✕</button></div>
+    <form method="POST" id="catForm" action="{{ url_for('categories.add') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-body">
+        <div class="form-group"><label>Name *</label><input type="text" name="name" required maxlength="60" placeholder="e.g. Building Project"></div>
+        <div class="form-group"><label>Description</label><input type="text" name="description" maxlength="200" placeholder="What gifts in this category are for"></div>
+        <div class="form-row">
+          <div class="form-group"><label>Used for</label>
+            <select name="kind">{% for k in kinds %}<option value="{{ k }}">{{ labels[k] }}</option>{% endfor %}</select></div>
+          <div class="form-group"><label>Colour</label><input type="color" name="color" value="#6366f1" style="height:42px;padding:3px;"></div>
+        </div>
+        <label style="display:flex;gap:8px;align-items:flex-start;text-transform:none;letter-spacing:0;font-weight:500;">
+          <input type="checkbox" name="receiptable" checked style="width:auto;margin-top:3px;"> On tax receipts (a charitable gift for which an official receipt can be issued)</label>
+      </div>
+      <div class="modal-footer"><button type="button" class="btn btn-outline" onclick="closeModal('catModal')">Cancel</button><button class="btn btn-gold">Save</button></div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  var CAT_ADD = "{{ url_for('categories.add') }}";
+  function openCat(btn) {
+    var f = document.getElementById('catForm'), e = f.elements;
+    if (btn) {
+      var d = btn.dataset;
+      f.action = d.action; document.getElementById('catTitle').textContent = 'Edit category';
+      e['name'].value = d.name; e['description'].value = d.desc; e['color'].value = d.color; e['kind'].value = d.kind;
+      e['receiptable'].checked = d.rec === '1';
+    } else {
+      f.action = CAT_ADD; document.getElementById('catTitle').textContent = 'New category'; f.reset(); e['receiptable'].checked = true;
+    }
+    openModal('catModal');
+  }
+</script>
+{% endblock %}

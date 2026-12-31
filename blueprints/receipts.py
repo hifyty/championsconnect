@@ -166,7 +166,8 @@ def gifts_for(member_id, year):
     rows = _app().query_db(
         """SELECT d.id, d.donation_date, d.amount, fc.name AS category FROM donations d
            LEFT JOIN finance_categories fc ON d.category_id=fc.id
-           WHERE d.member_id=? AND strftime('%Y', d.donation_date)=? ORDER BY d.donation_date, d.id""",
+           WHERE d.member_id=? AND strftime('%Y', d.donation_date)=? AND COALESCE(fc.receiptable, 1)=1
+           ORDER BY d.donation_date, d.id""",
         [member_id, str(year)])
     gifts = []
     for r in rows:
@@ -456,7 +457,9 @@ def index():
 
     donors = a.query_db(
         """SELECT d.member_id, COUNT(*) AS n, SUM(d.amount) AS total FROM donations d
-           WHERE d.member_id IS NOT NULL AND d.amount > 0 AND strftime('%Y', d.donation_date)=? GROUP BY d.member_id""", [year])
+           LEFT JOIN finance_categories fc ON d.category_id=fc.id
+           WHERE d.member_id IS NOT NULL AND d.amount > 0 AND COALESCE(fc.receiptable, 1)=1
+             AND strftime('%Y', d.donation_date)=? GROUP BY d.member_id""", [year])
     to_issue, no_address = [], 0
     for d in donors:
         if active_receipt(d['member_id'], year):
@@ -478,12 +481,18 @@ def index():
         receipts.append(r)
 
     unattached = a.query_db(
-        """SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM donations
-           WHERE member_id IS NULL AND amount > 0 AND strftime('%Y', donation_date)=?""", [year], one=True)
+        """SELECT COUNT(*) AS n, COALESCE(SUM(d.amount),0) AS total FROM donations d
+           LEFT JOIN finance_categories fc ON d.category_id=fc.id
+           WHERE d.member_id IS NULL AND d.amount > 0 AND COALESCE(fc.receiptable, 1)=1
+             AND strftime('%Y', d.donation_date)=?""", [year], one=True)
+    excluded = a.query_db(
+        """SELECT COUNT(*) AS n, COALESCE(SUM(d.amount),0) AS total FROM donations d
+           JOIN finance_categories fc ON d.category_id=fc.id
+           WHERE fc.receiptable=0 AND d.amount > 0 AND strftime('%Y', d.donation_date)=?""", [year], one=True)
     values, missing = receipt_settings()
     return render_template('receipts_index.html', year=year, years=years, values=values, missing=missing,
                            to_issue=to_issue, no_address=no_address, receipts=receipts, bad=_bad_gift_rows()[:25],
-                           unattached=unattached, ready_count=sum(1 for t in to_issue if t['address_ok']),
+                           unattached=unattached, excluded=excluded, ready_count=sum(1 for t in to_issue if t['address_ok']),
                            email_ready=_app().email_is_configured(_app()._fetch_one_standalone("SELECT * FROM email_settings LIMIT 1")),
                            is_super=a.is_super_admin())
 
@@ -498,8 +507,9 @@ def issue():
     if target == 'all':
         issued, problems = 0, []
         rows = a.query_db(
-            """SELECT DISTINCT member_id FROM donations WHERE member_id IS NOT NULL AND amount > 0
-               AND strftime('%Y', donation_date)=?""", [year])
+            """SELECT DISTINCT d.member_id FROM donations d LEFT JOIN finance_categories fc ON d.category_id=fc.id
+               WHERE d.member_id IS NOT NULL AND d.amount > 0 AND COALESCE(fc.receiptable, 1)=1
+               AND strftime('%Y', d.donation_date)=?""", [year])
         for r in rows:
             if active_receipt(r['member_id'], year):
                 continue

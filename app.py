@@ -271,6 +271,8 @@ from blueprints.receipts import receipts_bp  # Official donation receipts (CRA)
 app.register_blueprint(receipts_bp)
 from blueprints.departments import departments_bp  # Departments (serving teams)
 app.register_blueprint(departments_bp)
+from blueprints.categories import categories_bp  # Giving & expense categories
+app.register_blueprint(categories_bp)
 csrf.exempt(app.view_functions['giving.give_webhook'])  # Stripe server-to-server call, no session/form
 
 # Salted, slow password hashing (see passwords.py). Older unsalted SHA-256 passwords still work and are
@@ -1146,6 +1148,15 @@ def init_db():
                     db.commit()
             except Exception as _e:
                 print(f"[money] could not convert {_tbl}.amount: {_e}")
+
+    # Giving categories can now be managed in the app: add the columns that support hiding, giving/expense use, and
+    # leaving a category off tax receipts. Existing categories keep working exactly as before (shown, both, on receipts).
+    for _col, _definition in [('is_active', 'INTEGER DEFAULT 1'), ('kind', "TEXT DEFAULT 'both'"), ('receiptable', 'INTEGER DEFAULT 1')]:
+        try:
+            _exec(db, f"ALTER TABLE finance_categories ADD COLUMN {_col} {_definition}")
+            db.commit()
+        except Exception:
+            pass                                              # already there
 
     # Rename the giving category Women of Zion -> Blessed Women. This MUST come before the defaults below are
     # seeded, otherwise a brand-new empty "Blessed Women" category would be created first and block the rename.
@@ -2465,14 +2476,16 @@ def finance():
             FROM finance_categories fc LEFT JOIN donations d ON d.category_id=fc.id GROUP BY fc.id ORDER BY total DESC""")
         monthly     = query_db("SELECT strftime('%Y-%m',donation_date) as month,SUM(amount) as total FROM donations GROUP BY month ORDER BY month DESC LIMIT 6")
         members_list = query_db("SELECT id,first_name,last_name FROM members WHERE status='active' ORDER BY last_name")
-        categories   = query_db("SELECT * FROM finance_categories ORDER BY name")
+        from blueprints.categories import categories_for, all_categories
+        categories   = categories_for('giving')          # offered when recording a gift
         return render_template('finance.html',
             fin_admin=True,
             total_donations_all=total_donations_all, total_expenses_all=total_expenses_all,
             this_month_donations=this_month_donations, this_month_expenses=this_month_expenses,
             net_balance=total_donations_all-total_expenses_all,
             donations=donations, by_category=by_category, monthly=monthly,
-            members_list=members_list, categories=categories)
+            members_list=members_list, categories=categories,
+            expense_categories=categories_for('expense'), edit_categories=all_categories())
     else:
         # Member view — own donations only
         user  = get_current_user()
@@ -2526,7 +2539,7 @@ def _reason_required():
     return reason, err
 
 
-def _donation_form(editing=False):
+def _donation_form(editing=False, keep_category=None):
     """Check the donation form. Returns (clean_values, None) or (None, message)."""
     amount, err = parse_amount(request.form.get('amount'))
     if err: return None, err
@@ -2536,6 +2549,10 @@ def _donation_form(editing=False):
     if err: return None, err
     category_id, err = _optional_id(request.form.get('category_id'), 'finance_categories', 'category')
     if err: return None, err
+    if category_id and category_id != keep_category:
+        from blueprints.categories import category_open_for
+        if not category_open_for(category_id, 'giving'):
+            return None, 'That category is not available for gifts. Please choose another one.'
     method = request.form.get('payment_method', 'cash')
     if method not in DONATION_METHODS:
         return None, 'Please choose a payment method from the list.'
@@ -2591,7 +2608,7 @@ def edit_donation(donation_id):
     if err:
         flash(err, 'danger')
         return redirect(url_for('finance'))
-    v, err = _donation_form(editing=True)
+    v, err = _donation_form(editing=True, keep_category=old['category_id'])
     if err:
         flash(err, 'danger')
         return redirect(url_for('finance'))
@@ -2642,6 +2659,10 @@ def add_expense():
         when, err = parse_iso_date(request.form.get('expense_date'), allow_blank_today=True)
     if not err:
         category_id, err = _optional_id(request.form.get('category_id'), 'finance_categories', 'category')
+    if not err and category_id:
+        from blueprints.categories import category_open_for
+        if not category_open_for(category_id, 'expense'):
+            err = 'That category is not available for expenses. Please choose another one.'
     method = request.form.get('payment_method', 'cash')
     if not err and method not in EXPENSE_METHODS:
         err = 'Please choose a payment method from the list.'
@@ -2714,7 +2735,7 @@ def finance_import():
             flash(f'That file has too many rows (the limit is {MAX_IMPORT_ROWS}). Please split it.', 'danger')
             return redirect(url_for('finance_import'))
 
-        categories = {c['name'].lower(): c['id'] for c in query_db("SELECT * FROM finance_categories")}
+        categories = {c['name'].lower(): c['id'] for c in query_db("SELECT * FROM finance_categories WHERE is_active=1 AND kind IN ('giving','both')")}
         by_email, by_name = {}, {}
         for mem in query_db("SELECT id, first_name, last_name, email FROM members"):
             if mem['email']:
