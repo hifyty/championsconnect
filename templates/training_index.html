@@ -1,0 +1,156 @@
+{% extends 'base.html' %}
+{% block title %}Spiritual Development{% endblock %}
+{% block page_title %}Spiritual Development{% endblock %}
+
+{% block topbar_actions %}
+{% if admin %}
+<a href="{{ url_for('training.reports') }}" class="btn btn-outline">📊 Reports</a>
+<button class="btn btn-gold" onclick="openModal('courseModal')">+ New class</button>
+{% endif %}
+{% endblock %}
+
+{% block content %}
+{% set badge = {'requested':'badge-scheduled','registered':'badge-info','active':'badge-active','completed':'badge-success','dropped':'badge-inactive','declined':'badge-inactive'} %}
+
+<p style="color:var(--slate);font-size:0.9rem;margin-bottom:16px;">
+  Grow in your faith with our training classes. Ask for a place in an open intake, and once you're registered you can
+  download the class manuals here.
+</p>
+
+{% if not me %}
+<div class="card mb-2" style="border-left:5px solid #f59e0b;">
+  <div class="card-body" style="font-size:0.9rem;">
+    Your login isn't linked to a member profile yet, so you can't ask for a place. Please ask an admin to link it
+    (Accounts &amp; Roles → link member), then come back.
+  </div>
+</div>
+{% endif %}
+
+{% if admin and pending %}
+<div class="card mb-2" style="border-left:5px solid var(--gold);">
+  <div class="card-header"><div class="card-title">⏳ Requests waiting for you ({{ pending|length }})</div></div>
+  <div class="card-body" style="padding:0;">
+    {% for r in pending %}
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 20px;{% if not loop.last %}border-bottom:1px solid #f1f1f1;{% endif %}">
+      <div style="flex:1;min-width:220px;">
+        <div style="font-weight:700;color:var(--navy);">{{ r.first_name }} {{ r.last_name }}</div>
+        <div style="color:var(--slate);font-size:0.82rem;">{{ r.course_name }} · <a href="{{ url_for('training.cohort', cohort_id=r.cohort_id) }}">{{ r.cohort_name }}</a> · asked {{ r.requested_on }}</div>
+      </div>
+      <form method="POST" action="{{ url_for('training.set_status', reg_id=r.id) }}" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="status" value="registered">
+        <button class="btn btn-sm btn-gold">Approve</button>
+      </form>
+      <form method="POST" action="{{ url_for('training.set_status', reg_id=r.id) }}" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="status" value="declined">
+        <button class="btn btn-sm btn-outline">Decline</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+{% if mine %}
+<div class="card mb-2">
+  <div class="card-header"><div class="card-title">🎓 My classes</div></div>
+  <div class="card-body" style="padding:0;">
+    {% for c in mine %}
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:14px 20px;{% if not loop.last %}border-bottom:1px solid #f1f1f1;{% endif %}">
+      <div style="flex:1;min-width:220px;">
+        <div style="font-weight:700;color:var(--navy);">{{ c.course_name }}</div>
+        <div style="color:var(--slate);font-size:0.82rem;">{{ c.name }}{% if c.start_date %} · starts {{ c.start_date|pretty_date }}{% endif %}</div>
+      </div>
+      <span class="badge {{ badge[c.mine.status] }}">{{ labels[c.mine.status] }}</span>
+      {% if c.mine.status in ['requested','registered','active'] %}
+      <form method="POST" action="{{ url_for('training.withdraw', reg_id=c.mine.id) }}" onsubmit="return confirm('Withdraw from {{ c.course_name|e }}?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-xs btn-outline">Withdraw</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+{% if materials %}
+<div class="card mb-2">
+  <div class="card-header"><div class="card-title">📚 My manuals</div></div>
+  <div class="card-body" style="padding:0;">
+    {% for f in materials %}
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 20px;{% if not loop.last %}border-bottom:1px solid #f1f1f1;{% endif %}">
+      <div style="flex:1;min-width:220px;">
+        <div style="font-weight:700;color:var(--navy);">{{ f.title }}{% if f.version_label %} <span style="font-weight:500;color:var(--slate);font-size:0.8rem;">· {{ f.version_label }}</span>{% endif %}</div>
+        <div style="color:var(--slate);font-size:0.82rem;">{{ f.course_name }}{% if f.description %} · {{ f.description }}{% endif %} · {{ (f.size_bytes / 1024)|round|int }} KB</div>
+      </div>
+      <a class="btn btn-sm btn-gold" href="{{ url_for('training.download', material_id=f.id) }}">⬇ Download</a>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<div class="card mb-2">
+  <div class="card-header"><div class="card-title">✝ Classes you can join</div></div>
+  <div class="card-body" style="padding:0;">
+    {% if courses %}
+    {% for c in courses %}
+    <div style="padding:16px 20px;{% if not loop.last %}border-bottom:1px solid #f1f1f1;{% endif %}">
+      <div style="font-family:'Playfair Display',serif;font-size:1.1rem;font-weight:700;color:var(--navy);">{{ c.name }}</div>
+      {% if c.description %}<div style="color:var(--slate);font-size:0.88rem;margin:4px 0 8px;white-space:pre-line;">{{ c.description }}</div>{% endif %}
+      {% if c.open_cohorts %}
+        {% for k in c.open_cohorts %}
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px;">
+          <div style="flex:1;min-width:200px;font-size:0.88rem;"><strong>{{ k.name }}</strong>{% if k.start_date %} · starts {{ k.start_date|pretty_date }}{% endif %}{% if k.full %} <span class="badge badge-inactive">Full</span>{% endif %}</div>
+          {% if me %}
+          <form method="POST" action="{{ url_for('training.request_place', cohort_id=k.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-sm btn-gold">{% if k.mine %}Ask again{% elif k.full %}Join the waiting list{% else %}Request a place{% endif %}</button>
+          </form>
+          {% endif %}
+        </div>
+        {% endfor %}
+      {% else %}
+        <div style="color:var(--slate);font-size:0.85rem;">No intake is open for sign-up right now. Please check back soon.</div>
+      {% endif %}
+    </div>
+    {% endfor %}
+    {% else %}
+    <div class="empty-state" style="padding:28px;"><p>No classes have been set up yet.</p></div>
+    {% endif %}
+  </div>
+</div>
+
+{% if admin %}
+<div class="card mb-2">
+  <div class="card-header"><div class="card-title">🛠 Manage classes</div></div>
+  <div class="card-body" style="padding:0;">
+    {% for c in all_courses %}
+    <a href="{{ url_for('training.course', course_id=c.id) }}" style="display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px 20px;{% if not loop.last %}border-bottom:1px solid #f1f1f1;{% endif %}text-decoration:none;color:inherit;">
+      <div style="font-weight:700;color:var(--navy);">{{ c.name }}{% if not c.is_active %} <span class="badge badge-inactive">Hidden</span>{% endif %}</div>
+      <span style="color:var(--slate);">Open ›</span>
+    </a>
+    {% else %}
+    <div class="empty-state" style="padding:24px;"><p>Tap “+ New class” to add your first class.</p></div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="modal-overlay" id="courseModal">
+  <div class="modal" style="max-width:480px;">
+    <div class="modal-header"><div class="modal-title">New class</div><button class="modal-close" onclick="closeModal('courseModal')">✕</button></div>
+    <form method="POST" action="{{ url_for('training.add_course') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-body">
+        <div class="form-group"><label>Name *</label><input type="text" name="name" required maxlength="100" placeholder="e.g. Believers Class"></div>
+        <div class="form-group"><label>Description</label><textarea name="description" rows="3" maxlength="500" placeholder="Who it is for and what it covers"></textarea></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" onclick="closeModal('courseModal')">Cancel</button>
+        <button type="submit" class="btn btn-gold">Create</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

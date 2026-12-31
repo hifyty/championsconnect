@@ -1,0 +1,53 @@
+{% extends 'base.html' %}
+{% block title %}Training reports{% endblock %}
+{% block page_title %}Training reports{% endblock %}
+
+{% block topbar_actions %}
+<a href="{{ url_for('training.index') }}" class="btn btn-outline">← Training</a>
+<a href="{{ url_for('training.reports_csv') }}" class="btn btn-gold">⬇ Export CSV</a>
+{% endblock %}
+
+{% block content %}
+<div class="card mb-2">
+  <div class="card-header"><div class="card-title">Students by class and intake</div></div>
+  <div class="card-body" style="padding:0;overflow-x:auto;">
+    <table>
+      <thead><tr><th>Class</th><th>Intake</th><th>Starts</th><th>Capacity</th>
+        {% for s in ['requested','registered','active','completed','dropped','declined'] %}<th>{{ labels[s] }}</th>{% endfor %}
+        <th>Ever registered</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td class="fw-bold">{{ r.course_name }}</td>
+          <td><a href="{{ url_for('training.cohort', cohort_id=r.id) }}">{{ r.name }}</a></td>
+          <td class="fs-sm">{{ r.start_date or '—' }}</td>
+          <td>{{ r.capacity or '—' }}</td>
+          {% for s in ['requested','registered','active','completed','dropped','declined'] %}<td>{{ r.counts[s] }}</td>{% endfor %}
+          <td class="fw-bold">{{ r.ever }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="11" style="text-align:center;color:var(--slate);padding:24px;">No intakes yet.</td></tr>
+        {% endfor %}
+        {% if rows %}
+        <tr style="background:#f8f6ee;font-weight:700;"><td colspan="4">All intakes</td>
+          {% for s in ['requested','registered','active','completed','dropped','declined'] %}<td>{{ totals[s] }}</td>{% endfor %}
+          <td>{{ totals.ever }}</td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><div class="card-title">Over time</div></div>
+  <div class="card-body" style="padding:0;">
+    <table>
+      <thead><tr><th>Month</th><th>Requests / sign-ups</th><th>Completed</th></tr></thead>
+      <tbody>
+        {% for month, v in by_month %}<tr><td class="fw-bold">{{ month }}</td><td>{{ v.requests }}</td><td>{{ v.completed }}</td></tr>
+        {% else %}<tr><td colspan="3" style="text-align:center;color:var(--slate);padding:24px;">Nothing yet.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

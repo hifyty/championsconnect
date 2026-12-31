@@ -20,6 +20,7 @@ except ImportError:
     pass
 
 app = Flask(__name__)
+app.config['MAX_CONTENT_LENGTH'] = 20 * 1024 * 1024   # biggest request accepted (class manuals are limited to 15 MB each)
 # SECRET_KEY should be set in the environment (.env locally, Render env vars
 # in production) so sessions survive restarts/redeploys and stay consistent
 # across gunicorn workers. Falls back to a random key (old behavior) if unset.
@@ -238,6 +239,8 @@ from blueprints.service import service_bp   # Order of Service
 app.register_blueprint(service_bp)
 from blueprints.schedule import schedule_bp  # weekly Service Schedule (feeds the Contact page)
 app.register_blueprint(schedule_bp)
+from blueprints.training import training_bp  # Spiritual Development Training
+app.register_blueprint(training_bp)
 csrf.exempt(app.view_functions['giving.give_webhook'])  # Stripe server-to-server call, no session/form
 
 def hash_password(password):
@@ -1239,6 +1242,71 @@ def init_db():
     if not schedule_existed:
         _seed_service_schedule(db)
 
+    # Spiritual Development Training (see blueprints/training.py). Manuals are stored IN the
+    # database (BLOB / BYTEA), because the server's own disk is wiped on every redeploy.
+    training_existed = _table_exists(db, 'training_courses')
+    _exec_script(db, f"""
+        CREATE TABLE IF NOT EXISTS training_courses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            description TEXT,
+            is_active INTEGER DEFAULT 1,
+            sort_order INTEGER DEFAULT 0,
+            created_on TEXT
+        );
+        CREATE TABLE IF NOT EXISTS training_cohorts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            course_id INTEGER NOT NULL REFERENCES training_courses(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            start_date TEXT,
+            end_date TEXT,
+            capacity INTEGER,
+            registration_open INTEGER DEFAULT 1,
+            is_active INTEGER DEFAULT 1,
+            notes TEXT,
+            created_on TEXT
+        );
+        CREATE TABLE IF NOT EXISTS training_registrations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            cohort_id INTEGER NOT NULL REFERENCES training_cohorts(id) ON DELETE CASCADE,
+            member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+            status TEXT NOT NULL DEFAULT 'requested',
+            requested_on TEXT,
+            decided_on TEXT,
+            completed_on TEXT,
+            decided_by INTEGER REFERENCES users(id),
+            note TEXT,
+            UNIQUE(cohort_id, member_id)
+        );
+        CREATE TABLE IF NOT EXISTS training_materials (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            course_id INTEGER NOT NULL REFERENCES training_courses(id) ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            description TEXT,
+            version_label TEXT,
+            filename TEXT NOT NULL,
+            content_type TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            data {'BYTEA' if USE_POSTGRES else 'BLOB'} NOT NULL,
+            is_active INTEGER DEFAULT 1,
+            uploaded_by INTEGER REFERENCES users(id),
+            uploaded_on TEXT
+        );
+        CREATE TABLE IF NOT EXISTS training_downloads (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            material_id INTEGER NOT NULL REFERENCES training_materials(id) ON DELETE CASCADE,
+            user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            member_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+            downloaded_on TEXT
+        );
+    """)
+    if not training_existed:
+        for i, (nm, desc) in enumerate([
+                ('Believers Class', 'Foundations of the Christian faith for new believers.'),
+                ('Workers in Training', 'Preparation for serving in a church department.')], 1):
+            _exec(db, "INSERT INTO training_courses (name, description, is_active, sort_order, created_on) VALUES (?,?,1,?,?)",
+                  (nm, desc, i, date.today().isoformat()))
+
     # Order of Service tables (see blueprints/service.py)
     _exec_script(db, """
         CREATE TABLE IF NOT EXISTS service_plans (
@@ -1351,7 +1419,7 @@ def init_db():
 # ─────────────────────────────────────────────
 # ROLE SYSTEM
 # Roles: super_admin (alias: admin), finance_admin (alias: finance),
-#        choir_admin, content_admin, events_admin, children_admin, member.
+#        choir_admin, content_admin, events_admin, children_admin, training_admin, member.
 #        "Fellowship leader" is not a user role: it is a person's role
 #        inside a house fellowship (fellowship_members.role = 'leader').
 # Rule: a super admin can do everything; every other admin role manages
@@ -1369,8 +1437,13 @@ ROLE_HIERARCHY = {
     'content_admin':  50,
     'events_admin':   50,
     'children_admin': 50,
+    'training_admin': 50,
     'member':         10,
 }
+ASSIGNABLE_ROLES = ['super_admin', 'finance_admin', 'choir_admin', 'content_admin', 'events_admin',
+                    'children_admin', 'training_admin', 'member']
+
+
 def get_role_level(role): return ROLE_HIERARCHY.get(role or 'member', 10)
 
 def is_super_admin():    return session.get('role') in ('super_admin','admin')
@@ -1379,6 +1452,7 @@ def is_choir_admin():    return session.get('role') in ('super_admin','admin','c
 def is_content_admin():  return session.get('role') in ('super_admin','admin','content_admin')
 def is_events_admin():   return session.get('role') in ('super_admin','admin','events_admin')
 def is_children_admin(): return session.get('role') in ('super_admin','admin','children_admin')
+def is_training_admin(): return session.get('role') in ('super_admin','admin','training_admin')   # Spiritual Development
 def is_comms_admin():    return session.get('role') in ('super_admin','admin','events_admin')  # mass email / SMS (events admin, not finance)
 def is_choir_viewer():   return is_choir_admin() or bool(session.get('is_choir_member'))
 
@@ -1570,7 +1644,7 @@ def inject_globals():
         is_super_admin=is_super_admin, is_finance_admin=is_finance_admin,
         is_choir_admin=is_choir_admin, is_content_admin=is_content_admin,
         is_events_admin=is_events_admin, is_children_admin=is_children_admin,
-        is_comms_admin=is_comms_admin, is_choir_viewer=is_choir_viewer,
+        is_comms_admin=is_comms_admin, is_choir_viewer=is_choir_viewer, is_training_admin=is_training_admin,
     )
 
 
@@ -3798,7 +3872,7 @@ def admin_users():
     all_members = query_db("""SELECT m.id, m.first_name, m.last_name, m.email
         FROM members m WHERE m.user_id IS NULL
         ORDER BY m.last_name, m.first_name""")
-    all_roles = ['super_admin','finance_admin','choir_admin','content_admin','events_admin','children_admin','member']
+    all_roles = ASSIGNABLE_ROLES
     return render_template('admin_users.html', users=users, all_roles=all_roles,
         all_members=all_members, pending_signups=pending_signups)
 
@@ -3862,6 +3936,9 @@ def auto_link_user_member(user_id):
 @super_admin_required
 def set_user_role(user_id):
     new_role = request.form.get('role','member')
+    if new_role not in ASSIGNABLE_ROLES:
+        flash('Please choose a role from the list.', 'danger')
+        return redirect(url_for('admin_users'))
     execute_db("UPDATE users SET role=? WHERE id=?", [new_role, user_id])
     audit('USER_ROLE_CHANGED', 'user', user_id, None, f'Role set to {new_role}')
     flash(f'Role updated to {new_role}.', 'success')
@@ -5056,6 +5133,12 @@ def children_ministry_page():
     return render_template('ministry_children.html', upcoming=upcoming, posts=posts,
                             settings=settings,
                             is_logged_in=('user_id' in session))
+
+
+@app.errorhandler(413)
+def _too_large(e):
+    flash('That file is too large. Class manuals can be up to 15 MB.', 'danger')
+    return redirect(request.referrer or url_for('dashboard'))
 
 
 @app.route('/privacy')

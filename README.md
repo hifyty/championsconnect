@@ -318,3 +318,23 @@ reminders) goes through one place, `deliver_email()` in `app.py`:
 * **Stripe webhook** refuses every event unless `STRIPE_WEBHOOK_SECRET` is set and the
   signature matches. Set BOTH `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`.
 * Tests: `tests/test_finance_controls.py`.
+
+## Spiritual Development Training
+
+Classes (e.g. Believers Class, Workers in Training) run in **intakes** such as
+"Spring 2027". Managed by the new **Training Admin** role (and super admins) in
+the menu under Community > Spiritual Development; set the role in Accounts &
+Roles.
+
+* Members see the classes, **request a place** in an open intake, can withdraw,
+  and download the manuals of classes they are registered in
+  (status registered / active / completed). They never see other students.
+* Training admins approve or decline requests, **add students directly**, change
+  status (requested, registered, active, completed, dropped, declined), enforce an
+  optional capacity, upload manuals, and see reports per intake and per month
+  (CSV exports are audit-logged).
+* **Manuals are stored in the database** (not on the server disk, which Render's
+  free plan wipes on each redeploy). Allowed: pdf, docx, doc, pptx, ppt, xlsx, xls,
+  txt; max 15 MB each; the file's first bytes must match its extension; downloads
+  are always sent as attachments and are logged.
+* Code: `blueprints/training.py`; tests: `tests/test_training.py`.

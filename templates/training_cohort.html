@@ -1,0 +1,91 @@
+{% extends 'base.html' %}
+{% block title %}{{ cohort.name }} · {{ cohort.course_name }}{% endblock %}
+{% block page_title %}{{ cohort.course_name }} — {{ cohort.name }}{% endblock %}
+
+{% block topbar_actions %}
+<a href="{{ url_for('training.course', course_id=cohort.course_id) }}" class="btn btn-outline">← {{ cohort.course_name }}</a>
+<a href="{{ url_for('training.cohort_csv', cohort_id=cohort.id) }}" class="btn btn-outline">⬇ Export CSV</a>
+<button class="btn btn-gold" onclick="openModal('editCohortModal')">Edit intake</button>
+{% endblock %}
+
+{% block content %}
+{% set badge = {'requested':'badge-scheduled','registered':'badge-info','active':'badge-active','completed':'badge-success','dropped':'badge-inactive','declined':'badge-inactive'} %}
+<div class="card mb-2">
+  <div class="card-body" style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;">
+    <div style="flex:1;min-width:220px;">
+      <div style="color:var(--slate);font-size:0.9rem;">{% if cohort.start_date %}{{ cohort.start_date|pretty_date }}{% else %}No start date{% endif %}{% if cohort.end_date %} → {{ cohort.end_date }}{% endif %}</div>
+      {% if cohort.notes %}<div style="margin-top:4px;">{{ cohort.notes }}</div>{% endif %}
+      <div style="margin-top:6px;font-size:0.88rem;"><strong>{{ seats }}</strong>{% if cohort.capacity %} of {{ cohort.capacity }}{% endif %} places taken
+        · {% if cohort.registration_open %}<span class="badge badge-active">Open for sign-up</span>{% else %}<span class="badge badge-inactive">Closed to new requests</span>{% endif %}</div>
+    </div>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;">
+      {% for s in statuses %}<div style="text-align:center;min-width:64px;"><div style="font-size:1.5rem;font-weight:700;color:var(--navy);">{{ counts[s] }}</div><div class="fs-sm text-slate">{{ labels[s] }}</div></div>{% endfor %}
+    </div>
+  </div>
+</div>
+
+<div class="card mb-2">
+  <div class="card-header"><div class="card-title">➕ Add a student directly</div></div>
+  <div class="card-body">
+    <form method="POST" action="{{ url_for('training.add_student', cohort_id=cohort.id) }}" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-group" style="flex:1;min-width:220px;margin:0;">
+        <label>Member</label>
+        <select name="member_id" required>
+          <option value="">Choose a member…</option>
+          {% for m in available %}<option value="{{ m.id }}">{{ m.first_name }} {{ m.last_name }}{% if not m.user_id %} (no login){% endif %}</option>{% endfor %}
+        </select>
+      </div>
+      <button class="btn btn-gold">Add as registered</button>
+    </form>
+    <small style="color:var(--slate);">They get a place straight away (no request needed). Members shown as “no login” can be tracked here, but can't download manuals until a super admin links their account.</small>
+  </div>
+</div>
+
+<div class="card mb-2">
+  <div class="card-header"><div class="card-title">👥 Students ({{ roster|length }})</div></div>
+  <div class="card-body" style="padding:0;">
+    {% for r in roster %}
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 20px;{% if not loop.last %}border-bottom:1px solid #f1f1f1;{% endif %}">
+      <div style="flex:1;min-width:220px;">
+        <div style="font-weight:700;color:var(--navy);">{{ r.first_name }} {{ r.last_name }}{% if not r.user_id %} <span style="background:#fef3c7;color:#92400e;border-radius:6px;font-size:0.68rem;font-weight:700;padding:1px 6px;">no login</span>{% endif %}</div>
+        <div style="color:var(--slate);font-size:0.8rem;">{{ r.email or '' }}{% if r.email and r.phone %} · {% endif %}{{ r.phone or '' }}{% if r.requested_on %} · since {{ r.requested_on }}{% endif %}{% if r.completed_on %} · completed {{ r.completed_on }}{% endif %}</div>
+      </div>
+      <span class="badge {{ badge[r.status] }}">{{ labels[r.status] }}</span>
+      <form method="POST" action="{{ url_for('training.set_status', reg_id=r.id) }}" style="display:flex;gap:6px;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <select name="status" style="padding:5px 8px;border:1.5px solid var(--ivory2);border-radius:6px;font-size:0.8rem;">
+          {% for s in statuses %}<option value="{{ s }}" {% if s == r.status %}selected{% endif %}>{{ labels[s] }}</option>{% endfor %}
+        </select>
+        <button class="btn btn-xs btn-outline">Save</button>
+      </form>
+      <form method="POST" action="{{ url_for('training.remove_registration', reg_id=r.id) }}" onsubmit="return confirm('Remove this student from the intake?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-xs btn-danger">Remove</button>
+      </form>
+    </div>
+    {% else %}
+    <div class="empty-state" style="padding:28px;"><p>No students yet.</p></div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="modal-overlay" id="editCohortModal">
+  <div class="modal" style="max-width:480px;">
+    <div class="modal-header"><div class="modal-title">Edit intake</div><button class="modal-close" onclick="closeModal('editCohortModal')">✕</button></div>
+    <form method="POST" action="{{ url_for('training.edit_cohort', cohort_id=cohort.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-body">
+        <div class="form-group"><label>Name *</label><input type="text" name="name" required maxlength="100" value="{{ cohort.name }}"></div>
+        <div class="form-row">
+          <div class="form-group"><label>Starts</label><input type="date" name="start_date" value="{{ cohort.start_date or '' }}"></div>
+          <div class="form-group"><label>Ends</label><input type="date" name="end_date" value="{{ cohort.end_date or '' }}"></div>
+          <div class="form-group"><label>Capacity</label><input type="number" name="capacity" min="1" max="1000" value="{{ cohort.capacity or '' }}" placeholder="No limit"></div>
+        </div>
+        <div class="form-group"><label>Notes</label><input type="text" name="notes" maxlength="300" value="{{ cohort.notes or '' }}"></div>
+        <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:500;"><input type="checkbox" name="registration_open" {% if cohort.registration_open %}checked{% endif %} style="width:auto;"> Open for sign-up</label>
+      </div>
+      <div class="modal-footer"><button type="button" class="btn btn-outline" onclick="closeModal('editCohortModal')">Cancel</button><button class="btn btn-gold">Save</button></div>
+    </form>
+  </div>
+</div>
+{% endblock %}

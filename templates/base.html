@@ -144,6 +144,9 @@
     <a href="{{ url_for('ministries_page') }}" class="nav-link {% if request.endpoint=='ministries_page' %}active{% endif %}">
       <span class="nav-icon">⛪</span> <span>Ministries</span>
     </a>
+    <a href="{{ url_for('training.index') }}" class="nav-link {% if request.endpoint and request.endpoint.startswith('training.') %}active{% endif %}">
+      <span class="nav-icon">📖</span> <span>Spiritual Development</span>
+    </a>
     {% if session.get('role') in ['super_admin','admin'] %}
     <a href="{{ url_for('fellowship_transfer_list') }}" class="nav-link {% if request.endpoint=='fellowship_transfer_list' %}active{% endif %}">
       <span class="nav-icon">🔄</span> <span>Fellowship Transfers</span>
@@ -176,7 +179,7 @@
       <div class="user-avatar">{{ current_user.first_name[0] }}{{ current_user.last_name[0] }}</div>
       <div class="user-info">
         <div class="name">{{ current_user.first_name }} {{ current_user.last_name }}</div>
-        <div class="role">{{ {'super_admin':'Super Admin','finance_admin':'Finance Admin','choir_admin':'Choir Admin','content_admin':'Content Admin','events_admin':'Events Admin','children_admin':'Children\'s Admin','admin':'Super Admin','finance':'Finance Admin','member':'Member'}.get(current_user.role, current_user.role|title) }}</div>
+        <div class="role">{{ {'super_admin':'Super Admin','finance_admin':'Finance Admin','choir_admin':'Choir Admin','content_admin':'Content Admin','events_admin':'Events Admin','children_admin':'Children\'s Admin','training_admin':'Training Admin','admin':'Super Admin','finance':'Finance Admin','member':'Member'}.get(current_user.role, current_user.role|title) }}</div>
       </div>
     </div>
     {% endif %}

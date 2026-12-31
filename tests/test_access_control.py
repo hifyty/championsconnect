@@ -37,7 +37,7 @@ FIN   = SUPER | {'finance_admin', 'finance'}
 COMMS = SUPER | {'events_admin'}                       # mass email + SMS: events admin, NOT finance
 CHOIR = SUPER | {'choir_admin'}
 ALL_ROLES = ['member', 'super_admin', 'admin', 'finance_admin', 'finance', 'choir_admin',
-             'content_admin', 'events_admin', 'children_admin']
+             'content_admin', 'events_admin', 'children_admin', 'training_admin']
 BLOCKED_TO = ('/', '/login', '/fellowship')   # '/' is the dashboard
 
 

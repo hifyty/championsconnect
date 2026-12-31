@@ -1,0 +1,114 @@
+{% extends 'base.html' %}
+{% block title %}{{ course.name }} · Training{% endblock %}
+{% block page_title %}{{ course.name }}{% endblock %}
+
+{% block topbar_actions %}
+<a href="{{ url_for('training.index') }}" class="btn btn-outline">← Training</a>
+<button class="btn btn-gold" onclick="openModal('cohortModal')">+ New intake</button>
+{% endblock %}
+
+{% block content %}
+<div class="card mb-2">
+  <div class="card-body">
+    <div style="color:var(--slate);white-space:pre-line;">{{ course.description or 'No description yet.' }}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center;">
+      {% if not course.is_active %}<span class="badge badge-inactive">Hidden from members</span>{% endif %}
+      <button class="btn btn-sm btn-outline" onclick="openModal('editCourseModal')">Edit</button>
+      <form method="POST" action="{{ url_for('training.toggle_course', course_id=course.id) }}" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-sm btn-outline">{{ 'Hide from members' if course.is_active else 'Show to members' }}</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="card mb-2">
+  <div class="card-header"><div class="card-title">📅 Intakes</div></div>
+  <div class="card-body" style="padding:0;">
+    {% for k in cohorts %}
+    <a href="{{ url_for('training.cohort', cohort_id=k.id) }}" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:14px 20px;{% if not loop.last %}border-bottom:1px solid #f1f1f1;{% endif %}text-decoration:none;color:inherit;">
+      <div style="flex:1;min-width:200px;">
+        <div style="font-weight:700;color:var(--navy);">{{ k.name }}</div>
+        <div style="color:var(--slate);font-size:0.82rem;">{% if k.start_date %}{{ k.start_date|pretty_date }}{% else %}No start date{% endif %}{% if k.end_date %} → {{ k.end_date }}{% endif %}{% if k.capacity %} · capacity {{ k.capacity }}{% endif %}</div>
+      </div>
+      <div style="font-size:0.82rem;color:var(--slate);">
+        {{ k.counts.requested }} requested · {{ k.counts.registered + k.counts.active }} enrolled · {{ k.counts.completed }} completed
+      </div>
+      {% if k.registration_open %}<span class="badge badge-active">Open</span>{% else %}<span class="badge badge-inactive">Closed</span>{% endif %}
+    </a>
+    {% else %}
+    <div class="empty-state" style="padding:24px;"><p>No intakes yet. Tap “+ New intake”, for example “Spring 2027”.</p></div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="card mb-2">
+  <div class="card-header"><div class="card-title">📚 Manuals</div></div>
+  <div class="card-body">
+    <form method="POST" action="{{ url_for('training.add_material', course_id=course.id) }}" enctype="multipart/form-data" style="margin-bottom:18px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-row">
+        <div class="form-group" style="flex:2;"><label>Title</label><input type="text" name="title" maxlength="150" placeholder="e.g. Believers Class Manual"></div>
+        <div class="form-group"><label>Version</label><input type="text" name="version_label" maxlength="40" placeholder="e.g. 2027 edition"></div>
+      </div>
+      <div class="form-group"><label>Short description (optional)</label><input type="text" name="description" maxlength="300"></div>
+      <div class="form-group"><label>File *</label><input type="file" name="file" required accept=".{{ types|join(',.') }}"></div>
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+        <button class="btn btn-gold">⬆ Upload manual</button>
+        <small style="color:var(--slate);">{{ types|join(', ') }} · up to {{ max_mb }} MB · stored safely with the database. Only registered students of this class can download it.</small>
+      </div>
+    </form>
+    {% for f in materials %}
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 0;border-top:1px solid #f1f1f1;{% if not f.is_active %}opacity:.55;{% endif %}">
+      <div style="flex:1;min-width:220px;">
+        <div style="font-weight:700;color:var(--navy);">{{ f.title }}{% if f.version_label %} <span style="font-weight:500;color:var(--slate);font-size:0.8rem;">· {{ f.version_label }}</span>{% endif %}{% if not f.is_active %} <span class="badge badge-inactive">Hidden</span>{% endif %}</div>
+        <div style="color:var(--slate);font-size:0.8rem;">{{ f.filename }} · {{ (f.size_bytes / 1024)|round|int }} KB · uploaded {{ f.uploaded_on }} · {{ f.downloads }} download{{ '' if f.downloads == 1 else 's' }}</div>
+      </div>
+      <a class="btn btn-xs btn-outline" href="{{ url_for('training.download', material_id=f.id) }}">Download</a>
+      <form method="POST" action="{{ url_for('training.toggle_material', material_id=f.id) }}" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-xs btn-outline">{{ 'Hide' if f.is_active else 'Show' }}</button>
+      </form>
+      <form method="POST" action="{{ url_for('training.delete_material', material_id=f.id) }}" style="display:inline;" onsubmit="return confirm('Delete this manual for good?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-xs btn-danger">Delete</button>
+      </form>
+    </div>
+    {% else %}
+    <div style="color:var(--slate);font-size:0.88rem;border-top:1px solid #f1f1f1;padding-top:12px;">No manuals uploaded yet.</div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="modal-overlay" id="editCourseModal">
+  <div class="modal" style="max-width:480px;">
+    <div class="modal-header"><div class="modal-title">Edit class</div><button class="modal-close" onclick="closeModal('editCourseModal')">✕</button></div>
+    <form method="POST" action="{{ url_for('training.edit_course', course_id=course.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-body">
+        <div class="form-group"><label>Name *</label><input type="text" name="name" required maxlength="100" value="{{ course.name }}"></div>
+        <div class="form-group"><label>Description</label><textarea name="description" rows="3" maxlength="500">{{ course.description or '' }}</textarea></div>
+      </div>
+      <div class="modal-footer"><button type="button" class="btn btn-outline" onclick="closeModal('editCourseModal')">Cancel</button><button class="btn btn-gold">Save</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="modal-overlay" id="cohortModal">
+  <div class="modal" style="max-width:480px;">
+    <div class="modal-header"><div class="modal-title">New intake</div><button class="modal-close" onclick="closeModal('cohortModal')">✕</button></div>
+    <form method="POST" action="{{ url_for('training.add_cohort', course_id=course.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-body">
+        <div class="form-group"><label>Name *</label><input type="text" name="name" required maxlength="100" placeholder="e.g. Spring 2027"></div>
+        <div class="form-row">
+          <div class="form-group"><label>Starts</label><input type="date" name="start_date"></div>
+          <div class="form-group"><label>Ends</label><input type="date" name="end_date"></div>
+          <div class="form-group"><label>Capacity</label><input type="number" name="capacity" min="1" max="1000" placeholder="No limit"></div>
+        </div>
+        <div class="form-group"><label>Notes</label><input type="text" name="notes" maxlength="300" placeholder="Day, time, venue…"></div>
+        <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:500;"><input type="checkbox" name="registration_open" checked style="width:auto;"> Open for sign-up</label>
+      </div>
+      <div class="modal-footer"><button type="button" class="btn btn-outline" onclick="closeModal('cohortModal')">Cancel</button><button class="btn btn-gold">Create</button></div>
+    </form>
+  </div>
+</div>
+{% endblock %}
