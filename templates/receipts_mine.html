@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+{% block title %}My Receipts{% endblock %}
+{% block page_title %}🧾 My Receipts{% endblock %}
+{% block content %}
+<p style="color:var(--slate);font-size:0.9rem;margin-bottom:16px;">Official donation receipts for income tax purposes are issued by the church after each year. Keep the PDF with your tax records.</p>
+{% if not me %}
+<div class="card"><div class="card-body" style="text-align:center;padding:32px;">Your login isn't linked to a member profile yet, so there are no receipts to show. Please ask an admin to link it.</div></div>
+{% elif receipts %}
+<div class="card"><div class="card-body" style="padding:0;">
+  {% for r in receipts %}
+  <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:14px 20px;{% if not loop.last %}border-bottom:1px solid #f1f1f1;{% endif %}">
+    <div style="flex:1;min-width:200px;">
+      <div style="font-weight:700;color:var(--navy);">{{ r.receipt_year }} official receipt</div>
+      <div style="color:var(--slate);font-size:0.85rem;">No. {{ r.serial }} · issued {{ r.issued_on }} · eligible amount <strong>${{ '%.2f'|format(r.eligible_amount) }}</strong></div>
+    </div>
+    <a class="btn btn-sm btn-gold" href="{{ url_for('receipts.pdf', receipt_id=r.id) }}">⬇ Download PDF</a>
+  </div>
+  {% endfor %}
+</div></div>
+{% else %}
+<div class="card"><div class="card-body" style="text-align:center;padding:40px;">
+  <div style="font-size:2.2rem;margin-bottom:8px;">🧾</div>
+  <h3 style="margin-bottom:6px;">No official receipts yet</h3>
+  <p style="color:var(--slate);">When the church issues your receipt you'll see it here, and you'll get an email. You can review your gifts in your <a href="{{ url_for('donation_receipt', member_id=me.id) }}">giving statement</a> at any time.</p>
+</div></div>
+{% endif %}
+{% endblock %}

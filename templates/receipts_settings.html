@@ -1,0 +1,32 @@
+{% extends 'base.html' %}
+{% block title %}Receipt settings{% endblock %}
+{% block page_title %}⚙ Receipt settings{% endblock %}
+{% block topbar_actions %}<a href="{{ url_for('receipts.index') }}" class="btn btn-outline">← Receipts</a>{% endblock %}
+{% block content %}
+{% if missing %}
+<div class="card mb-2" style="border-left:5px solid #dc2626;"><div class="card-body"><strong style="color:#b91c1c;">Still needed before receipts can be issued:</strong>
+  <ul style="margin:6px 0 0 18px;font-size:0.9rem;">{% for m in missing %}<li>{{ m }}</li>{% endfor %}</ul></div></div>
+{% else %}
+<div class="card mb-2" style="border-left:5px solid #16a34a;"><div class="card-body" style="color:#166534;font-weight:600;">✓ Everything CRA needs from the charity is filled in.</div></div>
+{% endif %}
+<div class="card mb-2"><div class="card-body" style="font-size:0.88rem;">
+  <p style="margin-bottom:8px;color:var(--slate);">CRA requires the charity's name and address <strong>exactly as on file with CRA</strong>, its registration number, where the receipt was issued, and the signature of an authorised individual. Please have your treasurer confirm these.</p>
+  <table style="width:100%;font-size:0.88rem;">
+    <tr><td style="color:var(--slate);width:220px;padding:4px 0;">Charity address</td><td>{{ cs.org_address or '—' }}</td></tr>
+    <tr><td style="color:var(--slate);padding:4px 0;">CRA registration number</td><td>{{ cs.cra_number or '—' }}</td></tr>
+  </table>
+  <div style="margin-top:6px;color:var(--slate);">These two come from <a href="{{ url_for('church_settings_page') }}">Church Settings</a>.</div>
+</div></div>
+<div class="card"><div class="card-header"><div class="card-title">Printed on every receipt</div></div>
+  <form method="POST" class="card-body">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-group"><label>Charity name (exactly as on file with CRA)</label><input type="text" name="receipt_charity_name" maxlength="120" value="{{ cs.receipt_charity_name or cs.org_name or '' }}"></div>
+    <div class="form-group"><label>Place where receipts are issued</label><input type="text" name="receipt_place" maxlength="120" value="{{ cs.receipt_place or cs.org_city or '' }}" placeholder="e.g. Edmonton, Alberta"></div>
+    <div class="form-row">
+      <div class="form-group"><label>Authorised signatory: name *</label><input type="text" name="receipt_signer_name" maxlength="120" value="{{ cs.receipt_signer_name or '' }}"></div>
+      <div class="form-group"><label>Title *</label><input type="text" name="receipt_signer_title" maxlength="120" value="{{ cs.receipt_signer_title or '' }}" placeholder="e.g. Treasurer"></div>
+    </div>
+    <button class="btn btn-gold">Save</button>
+  </form>
+</div>
+{% endblock %}

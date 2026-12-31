@@ -223,7 +223,7 @@ def _exec_script(db, sql):
     """Engine-aware version of db.executescript() for the CREATE TABLE
     blocks in init_db()."""
     if USE_POSTGRES:
-        sql = _adapt_sql(sql)
+        sql = re.sub(r'\bREAL\b', 'DOUBLE PRECISION', _adapt_sql(sql))   # plain REAL is single precision on Postgres
         cur = db.cursor()
         cur.execute(sql)
         cur.close()
@@ -241,6 +241,8 @@ from blueprints.schedule import schedule_bp  # weekly Service Schedule (feeds th
 app.register_blueprint(schedule_bp)
 from blueprints.training import training_bp  # Spiritual Development Training
 app.register_blueprint(training_bp)
+from blueprints.receipts import receipts_bp  # Official donation receipts (CRA)
+app.register_blueprint(receipts_bp)
 csrf.exempt(app.view_functions['giving.give_webhook'])  # Stripe server-to-server call, no session/form
 
 def hash_password(password):
@@ -1053,6 +1055,10 @@ def init_db():
         ('facebook_url',   'TEXT'),
         ('instagram_url',  'TEXT'),
         ('youtube_url',    'TEXT'),
+        ('receipt_charity_name', 'TEXT'),
+        ('receipt_place',        'TEXT'),
+        ('receipt_signer_name',  'TEXT'),
+        ('receipt_signer_title', 'TEXT'),
     ]:
         try:
             _exec(db, f"ALTER TABLE church_settings ADD COLUMN {col} {definition}")
@@ -1068,6 +1074,18 @@ def init_db():
             db.commit()
     except Exception:
         pass
+
+    # Money columns made earlier on Postgres are single precision (about 7 significant digits: cents are lost above
+    # roughly $100,000 and sums drift). Convert them once to double precision, rounding to cents.
+    if USE_POSTGRES:
+        for _tbl in ('donations', 'expenses'):
+            try:
+                _row = _exec(db, "SELECT data_type FROM information_schema.columns WHERE table_schema='public' AND table_name=? AND column_name='amount'", (_tbl,)).fetchone()
+                if _row and _row['data_type'] == 'real':
+                    _exec(db, f"ALTER TABLE {_tbl} ALTER COLUMN amount TYPE DOUBLE PRECISION USING ROUND(amount::numeric, 2)::double precision")
+                    db.commit()
+            except Exception as _e:
+                print(f"[money] could not convert {_tbl}.amount: {_e}")
 
     # Rename the giving category Women of Zion -> Blessed Women. This MUST come before the defaults below are
     # seeded, otherwise a brand-new empty "Blessed Women" category would be created first and block the rename.
@@ -1261,6 +1279,42 @@ def init_db():
             _exec(db, _sql, _args)
         except Exception as _e:        # e.g. a "Blessed Women" category already exists: leave it as is
             print(f"[rename] skipped: {_e}")
+
+    # Official donation receipts (see blueprints/receipts.py): issued once, then locked.
+    _exec_script(db, """
+        CREATE TABLE IF NOT EXISTS receipts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            receipt_year INTEGER NOT NULL,
+            seq INTEGER NOT NULL,
+            serial TEXT NOT NULL UNIQUE,
+            member_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+            donor_name TEXT NOT NULL,
+            donor_address TEXT NOT NULL,
+            charity_name TEXT NOT NULL,
+            charity_address TEXT NOT NULL,
+            registration_number TEXT NOT NULL,
+            place_issued TEXT NOT NULL,
+            signer_name TEXT NOT NULL,
+            signer_title TEXT NOT NULL,
+            gift_total REAL NOT NULL,
+            advantage_amount REAL NOT NULL DEFAULT 0,
+            advantage_description TEXT,
+            eligible_amount REAL NOT NULL,
+            gifts_json TEXT NOT NULL,
+            gifts_count INTEGER NOT NULL,
+            issued_on TEXT NOT NULL,
+            issued_by INTEGER REFERENCES users(id),
+            status TEXT NOT NULL DEFAULT 'issued',
+            replaces_id INTEGER,
+            replaced_by_id INTEGER,
+            cancelled_on TEXT,
+            cancelled_by INTEGER,
+            cancel_reason TEXT,
+            emailed_on TEXT,
+            content_hash TEXT NOT NULL,
+            UNIQUE(receipt_year, seq)
+        );
+    """)
 
     # Spiritual Development Training (see blueprints/training.py). Manuals are stored IN the
     # database (BLOB / BYTEA), because the server's own disk is wiped on every redeploy.
@@ -2340,6 +2394,8 @@ def add_donation():
          v['payment_method'], v['reference_number'], v['notes'], session.get('user_id')))
     audit('DONATION_ADDED', 'donation', new_id, _donation_label(v), _donation_summary(v))
     flash('Donation recorded!', 'success')
+    from blueprints.receipts import warn_if_receipted
+    warn_if_receipted(v['member_id'], v['donation_date'], 'added')
     return redirect(url_for('finance'))
 
 @app.route('/finance/donation/<int:donation_id>/edit', methods=['POST'])
@@ -2364,6 +2420,10 @@ def edit_donation(donation_id):
     audit('DONATION_EDITED', 'donation', donation_id, _donation_label(v),
           f"Reason: {reason}. Changed: {change_summary(dict(old), v, DONATION_FIELDS)}")
     flash('Donation updated. The change and your reason were saved in the audit log.', 'success')
+    from blueprints.receipts import warn_if_receipted
+    warn_if_receipted(old['member_id'], old['donation_date'], 'edited')
+    if (v['member_id'], str(v['donation_date'])[:4]) != (old['member_id'], str(old['donation_date'])[:4]):
+        warn_if_receipted(v['member_id'], v['donation_date'], 'edited')
     return redirect(url_for('finance'))
 
 @app.route('/finance/donation/<int:donation_id>/delete', methods=['POST'])
@@ -2383,6 +2443,8 @@ def delete_donation(donation_id):
           f"Reason: {reason}. Record deleted: {_donation_summary(old)}; category_id={old.get('category_id')}; notes={old.get('notes') or '(none)'}")
     execute_db("DELETE FROM donations WHERE id=?", [donation_id])
     flash('Donation deleted. The record and your reason were saved in the audit log.', 'info')
+    from blueprints.receipts import warn_if_receipted
+    warn_if_receipted(old.get('member_id'), old.get('donation_date'), 'deleted')
     return redirect(url_for('finance'))
 
 @app.route('/finance/expense', methods=['POST'])
@@ -3098,218 +3160,25 @@ def donation_receipt(member_id):
 @app.route('/finance/receipt/<int:member_id>/pdf')
 @login_required
 def donation_receipt_pdf(member_id):
-    """Generate and stream a PDF tax receipt"""
-    from reportlab.lib.pagesizes import letter
-    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    from reportlab.lib.units import inch
-    from reportlab.lib import colors
-    from reportlab.platypus import (SimpleDocTemplate, Paragraph, Spacer,
-                                    Table, TableStyle, HRFlowable)
-    from reportlab.lib.enums import TA_CENTER, TA_RIGHT
-    import io
-
+    """Official receipts are issued once and locked (see blueprints/receipts.py); they are never built from
+    live data. This older address now just takes the person to their issued receipt, if there is one."""
+    from blueprints.receipts import active_receipt
     member = query_db("SELECT * FROM members WHERE id=?", [member_id], one=True)
     if not member:
         flash('Member not found.', 'danger')
         return redirect(url_for('finance'))
-    if not is_finance_admin() and not is_super_admin():
+    admin = is_finance_admin() or is_super_admin()
+    if not admin:
         my_member = query_db("SELECT * FROM members WHERE user_id=?", [session['user_id']], one=True)
         if not my_member or my_member['id'] != member_id:
             flash('Access denied.', 'danger')
             return redirect(url_for('member_portal'))
-
     year = clean_year(request.args.get('year'))
-    donations = query_db("""SELECT d.*, fc.name as category_name FROM donations d
-        LEFT JOIN finance_categories fc ON d.category_id=fc.id
-        WHERE d.member_id=? AND strftime('%Y',d.donation_date)=?
-        ORDER BY d.donation_date ASC""", [member_id, str(year)])
-    total = query_db("""SELECT COALESCE(SUM(amount),0) as t FROM donations
-        WHERE member_id=? AND strftime('%Y',donation_date)=?""",
-        [member_id, str(year)], one=True)['t']
-    by_category = query_db("""SELECT fc.name as category_name,
-        COALESCE(SUM(d.amount),0) as cat_total, COUNT(d.id) as count
-        FROM donations d LEFT JOIN finance_categories fc ON d.category_id=fc.id
-        WHERE d.member_id=? AND strftime('%Y',d.donation_date)=?
-        GROUP BY fc.name ORDER BY cat_total DESC""", [member_id, str(year)])
-    year_summary = query_db("""SELECT strftime('%Y',donation_date) as yr,
-        COALESCE(SUM(amount),0) as yr_total, COUNT(*) as count
-        FROM donations WHERE member_id=? GROUP BY yr ORDER BY yr DESC""", [member_id])
-
-    cs    = get_church_settings()
-    NAVY  = colors.HexColor('#1a2744')
-    GOLD  = colors.HexColor('#c9a84c')
-    IVORY = colors.HexColor('#faf8f2')
-    SLATE = colors.HexColor('#64748b')
-    LGRAY = colors.HexColor('#e2e8f0')
-    GREEN = colors.HexColor('#16a34a')
-
-    buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=letter,
-        rightMargin=0.75*inch, leftMargin=0.75*inch,
-        topMargin=0.75*inch, bottomMargin=0.75*inch)
-
-    styles = getSampleStyleSheet()
-    def ps(name, **kw):
-        return ParagraphStyle(name, parent=styles['Normal'], **kw)
-
-    s_center = ps('Ctr', alignment=TA_CENTER)
-    s_h1     = ps('H1',  alignment=TA_CENTER, textColor=NAVY, fontSize=18,
-                  fontName='Helvetica-Bold', spaceAfter=4)
-    s_sub    = ps('Sub', alignment=TA_CENTER, textColor=SLATE, fontSize=10, spaceAfter=2)
-    s_tag    = ps('Tag', alignment=TA_CENTER, textColor=GOLD,  fontSize=13,
-                  fontName='Helvetica-Bold')
-    s_h2     = ps('H2',  textColor=NAVY, fontSize=11, fontName='Helvetica-Bold',
-                  spaceBefore=14, spaceAfter=6)
-    s_lbl    = ps('Lbl', textColor=SLATE, fontSize=9)
-    s_val    = ps('Val', textColor=NAVY,  fontSize=10, fontName='Helvetica-Bold')
-    s_foot   = ps('Ft',  alignment=TA_CENTER, textColor=SLATE, fontSize=8)
-    s_sig    = ps('Sig', alignment=TA_CENTER, textColor=SLATE, fontSize=8)
-
-    story = []
-
-    # ── Header ──
-    story.append(Paragraph(cs['org_name'], s_h1))
-    story.append(Paragraph(cs['org_address'], s_sub))
-    story.append(Paragraph(cs['org_city'], s_sub))
-    story.append(Paragraph(f"CRA Charitable Registration No: {cs['cra_number']}", s_sub))
-    story.append(Spacer(1, 0.12*inch))
-    story.append(HRFlowable(width='100%', thickness=2, color=GOLD))
-    story.append(Spacer(1, 0.08*inch))
-    story.append(Paragraph(f'OFFICIAL TAX RECEIPT FOR {year}', s_tag))
-    story.append(Spacer(1, 0.08*inch))
-    story.append(HRFlowable(width='100%', thickness=1, color=GOLD))
-    story.append(Spacer(1, 0.2*inch))
-
-    # ── Member & receipt info ──
-    receipt_no   = f'RCP-{year}-{member_id:04d}'
-    issued_date  = date.today().strftime('%B %d, %Y')
-    addr         = member['address'] or '—'
-    info = [
-        [Paragraph('<b>Receipt No:</b>',  s_lbl), Paragraph(receipt_no,  s_val),
-         Paragraph('<b>Member Name:</b>', s_lbl), Paragraph(f"{member['first_name']} {member['last_name']}", s_val)],
-        [Paragraph('<b>Tax Year:</b>',    s_lbl), Paragraph(str(year),   s_val),
-         Paragraph('<b>Email:</b>',       s_lbl), Paragraph(member['email'] or '—', s_val)],
-        [Paragraph('<b>Date Issued:</b>', s_lbl), Paragraph(issued_date, s_val),
-         Paragraph('<b>Address:</b>',     s_lbl), Paragraph(addr,        s_val)],
-    ]
-    t_info = Table(info, colWidths=[1.15*inch, 2.1*inch, 1.2*inch, 2.55*inch])
-    t_info.setStyle(TableStyle([
-        ('ROWBACKGROUNDS', (0,0), (-1,-1), [IVORY, colors.white]),
-        ('TOPPADDING',    (0,0), (-1,-1), 6),
-        ('BOTTOMPADDING', (0,0), (-1,-1), 6),
-        ('LEFTPADDING',   (0,0), (-1,-1), 8),
-        ('GRID',          (0,0), (-1,-1), 0.5, LGRAY),
-    ]))
-    story.append(t_info)
-    story.append(Spacer(1, 0.22*inch))
-
-    # ── Category summary ──
-    story.append(Paragraph('Giving Summary by Category', s_h2))
-    cat_rows = [['Category', 'Count', 'Total']]
-    for c in by_category:
-        cat_rows.append([c['category_name'] or 'General', str(c['count']), f"${c['cat_total']:,.2f}"])
-    cat_rows.append(['', '', ''])
-    cat_rows.append([f'TOTAL ELIGIBLE DONATIONS {year}', '', f"${total:,.2f}"])
-    t_cat = Table(cat_rows, colWidths=[3.6*inch, 1.4*inch, 2*inch])
-    t_cat.setStyle(TableStyle([
-        ('BACKGROUND',    (0,0),  (-1,0),  NAVY),
-        ('TEXTCOLOR',     (0,0),  (-1,0),  colors.white),
-        ('FONTNAME',      (0,0),  (-1,0),  'Helvetica-Bold'),
-        ('ROWBACKGROUNDS',(0,1),  (-1,-3), [colors.white, IVORY]),
-        ('BACKGROUND',    (0,-1), (-1,-1), colors.HexColor('#f0fdf4')),
-        ('FONTNAME',      (0,-1), (-1,-1), 'Helvetica-Bold'),
-        ('TEXTCOLOR',     (2,-1), (2,-1),  GREEN),
-        ('FONTSIZE',      (0,-1), (-1,-1), 11),
-        ('LINEABOVE',     (0,-1), (-1,-1), 2, GOLD),
-        ('ALIGN',         (1,0),  (1,-1),  'CENTER'),
-        ('ALIGN',         (2,0),  (2,-1),  'RIGHT'),
-        ('TOPPADDING',    (0,0),  (-1,-1), 7),
-        ('BOTTOMPADDING', (0,0),  (-1,-1), 7),
-        ('LEFTPADDING',   (0,0),  (-1,-1), 10),
-        ('GRID',          (0,0),  (-1,-3), 0.5, LGRAY),
-    ]))
-    story.append(t_cat)
-    story.append(Spacer(1, 0.22*inch))
-
-    # ── Itemized donations ──
-    story.append(Paragraph('Itemized Donation History', s_h2))
-    don_rows = [['Date', 'Category', 'Method', 'Amount']]
-    for d in donations:
-        don_rows.append([
-            d['donation_date'],
-            d['category_name'] or 'General',
-            (d['payment_method'] or 'cash').title(),
-            f"${d['amount']:,.2f}"
-        ])
-    t_don = Table(don_rows, colWidths=[1.4*inch, 2.4*inch, 1.8*inch, 1.4*inch])
-    t_don.setStyle(TableStyle([
-        ('BACKGROUND',    (0,0), (-1,0),  NAVY),
-        ('TEXTCOLOR',     (0,0), (-1,0),  colors.white),
-        ('FONTNAME',      (0,0), (-1,0),  'Helvetica-Bold'),
-        ('FONTSIZE',      (0,0), (-1,-1), 9),
-        ('ROWBACKGROUNDS',(0,1), (-1,-1), [colors.white, IVORY]),
-        ('ALIGN',         (3,0), (3,-1),  'RIGHT'),
-        ('TOPPADDING',    (0,0), (-1,-1), 6),
-        ('BOTTOMPADDING', (0,0), (-1,-1), 6),
-        ('LEFTPADDING',   (0,0), (-1,-1), 8),
-        ('GRID',          (0,0), (-1,-1), 0.5, LGRAY),
-    ]))
-    story.append(t_don)
-    story.append(Spacer(1, 0.22*inch))
-
-    # ── Year-over-year summary (if multiple years) ──
-    if year_summary and len(year_summary) > 1:
-        story.append(Paragraph('Year-by-Year Giving Summary', s_h2))
-        yr_rows = [['Year', 'Donations', 'Total Amount']]
-        for yr in year_summary:
-            yr_rows.append([yr['yr'], str(yr['count']), f"${yr['yr_total']:,.2f}"])
-        t_yr = Table(yr_rows, colWidths=[2*inch, 2.5*inch, 2.5*inch])
-        t_yr.setStyle(TableStyle([
-            ('BACKGROUND',    (0,0), (-1,0),  NAVY),
-            ('TEXTCOLOR',     (0,0), (-1,0),  colors.white),
-            ('FONTNAME',      (0,0), (-1,0),  'Helvetica-Bold'),
-            ('FONTSIZE',      (0,0), (-1,-1), 9),
-            ('ROWBACKGROUNDS',(0,1), (-1,-1), [colors.white, IVORY]),
-            ('ALIGN',         (1,0), (-1,-1), 'CENTER'),
-            ('ALIGN',         (2,0), (2,-1),  'RIGHT'),
-            ('TOPPADDING',    (0,0), (-1,-1), 7),
-            ('BOTTOMPADDING', (0,0), (-1,-1), 7),
-            ('LEFTPADDING',   (0,0), (-1,-1), 10),
-            ('GRID',          (0,0), (-1,-1), 0.5, LGRAY),
-        ]))
-        story.append(t_yr)
-        story.append(Spacer(1, 0.25*inch))
-
-    # ── Signature block ──
-    story.append(HRFlowable(width='100%', thickness=1, color=LGRAY))
-    story.append(Spacer(1, 0.2*inch))
-    sig_rows = [[
-        Paragraph('_________________________<br/><font size=8 color="#64748b">Authorized Signature</font>', s_sig),
-        Paragraph('_________________________<br/><font size=8 color="#64748b">Date</font>', s_sig),
-        Paragraph('_________________________<br/><font size=8 color="#64748b">Church Treasurer</font>', s_sig),
-    ]]
-    t_sig = Table(sig_rows, colWidths=[2.3*inch, 2.3*inch, 2.3*inch])
-    t_sig.setStyle(TableStyle([
-        ('ALIGN',  (0,0), (-1,-1), 'CENTER'),
-        ('TOPPADDING', (0,0), (-1,-1), 14),
-    ]))
-    story.append(t_sig)
-    story.append(Spacer(1, 0.15*inch))
-    story.append(HRFlowable(width='100%', thickness=1, color=GOLD))
-    story.append(Spacer(1, 0.1*inch))
-    story.append(Paragraph(
-        f"This receipt is issued for Canadian income tax purposes. "
-        f"Please retain for your records. "
-        f"{cs['org_name']} is a registered Canadian charity. "
-        f"CRA Registration: {cs['cra_number']}",
-        s_foot))
-
-    doc.build(story)
-    buf.seek(0)
-    from flask import Response as FlaskResponse
-    fname = f"ChampionsConnect_Receipt_{year}_{member['last_name']}.pdf"
-    return FlaskResponse(buf.read(), mimetype='application/pdf',
-        headers={'Content-Disposition': f'attachment;filename={fname}'})
+    r = active_receipt(member_id, year)
+    if r:
+        return redirect(url_for('receipts.pdf', receipt_id=r['id']))
+    flash(f"No official receipt has been issued for {year} yet. The church issues them after year-end and will let you know.", 'info')
+    return redirect(url_for('receipts.index', year=year) if admin else url_for('receipts.mine'))
 
 
 
@@ -4237,55 +4106,19 @@ def social_feed_json():
 @app.route('/finance/receipts/send-all', methods=['POST'])
 @finance_required
 def send_all_receipts():
-    """Send annual donation receipts to all members with donations that year"""
+    """Email a notice to every donor whose issued receipt for the year hasn't been announced yet.
+    (The receipt itself is the locked PDF they download after signing in.)"""
     year = clean_year(request.form.get('year'))
     settings = query_db("SELECT * FROM email_settings LIMIT 1", one=True)
     if not email_is_configured(settings):
         flash('Email sending is not set up yet — ask a super admin to finish Email Settings.', 'danger')
-        return redirect(url_for('finance'))
-
-    members_with_donations = query_db("""
-        SELECT DISTINCT m.id,m.first_name,m.last_name,m.email
-        FROM donations d JOIN members m ON d.member_id=m.id
-        WHERE strftime('%Y',d.donation_date)=? AND m.email IS NOT NULL AND m.email != ''
-    """, [str(year)])
-
-    sent = 0; failed = 0
-    for m in members_with_donations:
-        donations = query_db("""SELECT d.*,fc.name as cat FROM donations d
-            LEFT JOIN finance_categories fc ON d.category_id=fc.id
-            WHERE d.member_id=? AND strftime('%Y',d.donation_date)=?
-            ORDER BY d.donation_date""", [m['id'], str(year)])
-        total = sum(d['amount'] for d in donations)
-        rows = ''.join([f"<tr><td>{d['donation_date']}</td><td>{html_escape(d['cat'] or 'General')}</td><td style='text-align:right'>${d['amount']:.2f}</td></tr>" for d in donations])
-        html = f"""<html><body style="font-family:Georgia,serif;max-width:640px;margin:auto;">
-        <div style="background:#1a2744;padding:24px;text-align:center;">
-            <h1 style="color:#c9a84c;margin:0;">Champions Connect</h1>
-            <p style="color:rgba(255,255,255,.6);margin:4px 0 0;">Annual Donation Receipt — {year}</p>
-        </div>
-        <div style="padding:28px;background:#fff;">
-            <p>Dear <strong>{html_escape(m['first_name'])}</strong>,</p>
-            <p>Thank you for your generous giving in {year}. Please find your official donation statement below.</p>
-            <table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;">
-                <thead><tr style="background:#f0ece0;"><th style="padding:8px;text-align:left;">Date</th><th style="padding:8px;text-align:left;">Category</th><th style="padding:8px;text-align:right;">Amount</th></tr></thead>
-                <tbody>{rows}</tbody>
-                <tfoot><tr style="background:#1a2744;color:#fff;"><td colspan="2" style="padding:10px;font-weight:bold;">Total {year}</td><td style="padding:10px;text-align:right;color:#c9a84c;font-weight:bold;">${total:.2f}</td></tr></tfoot>
-            </table>
-            <p style="color:#64748b;font-size:13px;">Please retain this statement for your tax records.</p>
-            <p>God bless you! 🙏</p>
-        </div>
-        <div style="background:#f0ece0;padding:14px;font-size:11px;color:#64748b;text-align:center;">
-            Champions Connect · Champions Connect Edmonton
-        </div></body></html>"""
-        try:
-            deliver_email(settings, m['email'], f"Your {year} Donation Receipt — Champions Connect", html,
-                          text_body=f"Hi {m['first_name']}, your {year} total giving was ${total:.2f}. Please see the attached HTML receipt.")
-            sent += 1
-        except Exception:
-            failed += 1
-
-    flash(f'✅ Sent {sent} receipts. {failed} failed.', 'success' if sent else 'warning')
-    return redirect(url_for('finance'))
+        return redirect(url_for('receipts.index', year=year))
+    from blueprints.receipts import email_year
+    sent, failed = email_year(year)
+    audit('RECEIPTS_EMAILED', 'receipt', None, None, f'Year {year}: {sent} notified, {failed} could not be emailed')
+    flash(f"✅ Notified {sent} donor(s)." + (f" {failed} could not be emailed (no email address, or sending failed)." if failed else ''),
+          'success' if sent else 'warning')
+    return redirect(url_for('receipts.index', year=year))
 
 
 # ═══════════════════════════════════════════════════════

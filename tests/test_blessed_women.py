@@ -41,7 +41,8 @@ class BlessedWomen(Base):
             m.execute_db("INSERT INTO finance_categories (name, description) VALUES ('Women of Zion','Giving designated for the Women of Zion ministry')")
             m.execute_db("INSERT INTO events (title,event_date,event_type) VALUES ('Old tag','2099-05-01','Women of Zion')")
             m.execute_db("INSERT INTO news_posts (title,body,category,is_published) VALUES ('Old cat','x','zion',1)")
-            m.execute_db("INSERT INTO faq_entries (question, answer, keywords) VALUES ('About Women of Zion?','Women of Zion meets monthly','women zion')")
+            m.execute_db("INSERT INTO faq_entries (question, answer, keywords) VALUES (?,?,?)",
+                         ['About Women of Zion', 'Women of Zion meets monthly', 'women zion'])
         m.init_db()
         self.assertEqual(self.n("SELECT COUNT(*) FROM events WHERE event_type='Women of Zion'"), 0)
         self.assertEqual(self.n("SELECT event_type FROM events WHERE title='Old tag'"), 'Blessed Women')

@@ -338,3 +338,27 @@ Roles.
   txt; max 15 MB each; the file's first bytes must match its extension; downloads
   are always sent as attachments and are logged.
 * Code: `blueprints/training.py`; tests: `tests/test_training.py`.
+
+## Official donation receipts (CRA)
+
+Under **Finance > Official Receipts** (finance admins). Members see theirs under **My Receipts**.
+
+* A receipt is **issued once** and gets the next **unique serial number** (`2026-00001`, `2026-00002`, ...;
+  numbering restarts each year and numbers are never reused).
+* Everything printed on it is **copied at the moment of issue** (charity details, donor name and address, the
+  list of gifts), so changing a donation later cannot silently change a receipt. There is no edit and no delete.
+* A mistake is fixed by **Cancel / replace** (with a reason). The replacement shows both serial numbers; the
+  cancelled one is kept and stamped CANCELLED. Members only ever download current receipts.
+* The register flags receipts whose year's gifts have changed since issue, and receipts whose stored data was
+  altered outside the app (a SHA-256 fingerprint is kept). Adding, editing or deleting a gift that belongs to an
+  already-receipted year warns finance straight away.
+* Before issuing, super admins fill in **Receipt settings** once: the charity name as on file with CRA, the place
+  issued, and the authorised signatory. The charity address and registration number come from Church Settings.
+  Donors must have an address on file (CRA requires it). Gifts not linked to a member, or with a bad date or
+  amount, are listed so they can be fixed first.
+* The old on-screen page is now a **giving statement** (clearly not an official receipt). "Email everyone" sends a
+  notice that links to My Receipts; the PDF is downloaded after signing in.
+* Please have your treasurer or accountant confirm the wording and the details entered. This is a tool, not tax advice.
+* Money columns are double precision on Postgres (plain `REAL` there is single precision and loses cents on large
+  amounts); existing columns are converted once, on startup.
+* Code: `blueprints/receipts.py`; tests: `tests/test_receipts.py` (PDF-text checks need `pip install -r requirements-dev.txt`).

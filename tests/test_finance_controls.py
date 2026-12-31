@@ -290,46 +290,52 @@ class ImportIsSafe(FinanceBase):
             self.assertTrue(is_blocked(resp), r)
 
 
-class ReceiptsStayPrivateAndSafe(FinanceBase):
+class GivingStatementStaysPrivateAndSafe(FinanceBase):
+    """The on-screen giving statement (not an official receipt: see test_receipts.py for those)."""
     def setUp(self):
         super().setUp()
         self.did = self.new_donation(amount='60', donation_date='2026-02-01')
 
-    def test_who_can_open_whose_receipt(self):
-        a, b = self.mid['memberA'], self.mid['leaderA']
-        allowed = {'memberA': True, 'leaderA': False, 'outsider': False}
-        for who, ok in allowed.items():
-            for suffix in ('', '/pdf'):
-                resp = self.client(who, role='member').get(f'/finance/receipt/{a}{suffix}?year=2026')
-                self.assertEqual(resp.status_code == 200, ok, f'{who} {suffix}')
+    def test_who_can_open_whose_statement(self):
+        a = self.mid['memberA']
+        for who, ok in {'memberA': True, 'leaderA': False, 'outsider': False}.items():
+            resp = self.client(who, role='member').get(f'/finance/receipt/{a}?year=2026')
+            self.assertEqual(resp.status_code == 200, ok, who)
         for r in ALL_ROLES:
             expected = r in ('super_admin', 'admin', 'finance_admin', 'finance')
-            for suffix in ('', '/pdf'):
-                resp = self.client(r + '_u').get(f'/finance/receipt/{a}{suffix}?year=2026')
-                self.assertEqual(resp.status_code == 200, expected, f'{r} {suffix}')
+            self.assertEqual(self.client(r + '_u').get(f'/finance/receipt/{a}?year=2026').status_code == 200, expected, r)
 
-    def test_odd_year_values_do_not_break_receipts(self):
+    def test_statement_says_it_is_not_an_official_receipt(self):
+        h = self.client('memberA', role='member').get(f"/finance/receipt/{self.mid['memberA']}?year=2026").get_data(as_text=True)
+        self.assertIn('not</strong> an official tax receipt', h)
+
+    def test_odd_year_values_do_not_break_the_statement(self):
         a = self.mid['memberA']
         for y in ('abc', '99999', "2026' OR '1'='1", '-1', ''):
-            for suffix in ('', '/pdf'):
-                resp = self.fin.get(f'/finance/receipt/{a}{suffix}?year={y}')
-                self.assertEqual(resp.status_code, 200, (y, suffix))
+            self.assertEqual(self.fin.get(f'/finance/receipt/{a}?year={y}').status_code, 200, y)
 
-    def test_names_with_markup_cannot_break_or_inject(self):
+    def test_names_with_markup_cannot_inject(self):
         with m.app.app_context():
             m.execute_db("UPDATE members SET first_name=?, last_name=? WHERE id=?", ['<script>alert(1)</script>', 'Tom & <Jerry>', self.mid['memberA']])
         try:
             html = self.fin.get(f"/finance/receipt/{self.mid['memberA']}?year=2026").get_data(as_text=True)
             self.assertNotIn('<script>alert(1)</script>', html)
-            pdf = self.fin.get(f"/finance/receipt/{self.mid['memberA']}/pdf?year=2026")
-            self.assertEqual((pdf.status_code, pdf.headers['Content-Type']), (200, 'application/pdf'))
         finally:
             with m.app.app_context():
                 m.execute_db("UPDATE members SET first_name='memberA', last_name='T' WHERE id=?", [self.mid['memberA']])
 
+    def test_the_old_pdf_address_never_builds_a_receipt_from_live_data(self):
+        a = self.mid['memberA']
+        for client in (self.fin, self.client('memberA', role='member')):
+            resp = client.get(f'/finance/receipt/{a}/pdf?year=2026')
+            self.assertEqual(resp.status_code, 302)                      # nothing issued: sent to the Receipts page with a message
+            self.assertNotEqual(resp.headers.get('Content-Type'), 'application/pdf')
+        for who in ('leaderA', 'outsider'):
+            self.assertEqual(self.client(who, role='member').get(f'/finance/receipt/{a}/pdf?year=2026').status_code, 302)
+
 
 class EmailTextIsEscaped(FinanceBase):
-    def test_signup_notice_receipt_and_reset_emails_escape_names(self):
+    def test_signup_notice_and_reset_emails_escape_names(self):
         sent = []
         orig_send, orig_deliver = m.send_notification_email, m.deliver_email
         m.send_notification_email = lambda to, subj, html: (sent.append(html), True)[1]
@@ -346,17 +352,6 @@ class EmailTextIsEscaped(FinanceBase):
             sent.clear()
             m._send_reset_email('esc@t.ca', '<b>Bold</b>', 'https://x.example/reset/abc')
             self.assertIn('&lt;b&gt;Bold&lt;/b&gt;', sent[-1])
-            sent.clear()
-            with m.app.app_context():
-                m.execute_db("UPDATE members SET first_name='<u>Z</u>' WHERE id=?", [self.mid['memberA']])
-                m.execute_db("INSERT INTO finance_categories (name) VALUES ('<i>Cat</i>')")
-                cat = m.query_db("SELECT id FROM finance_categories WHERE name='<i>Cat</i>'", one=True)['id']
-            self.new_donation(amount='10', donation_date='2026-01-05', category_id=str(cat))
-            self.fin.post('/finance/receipts/send-all', data={'year': '2026'})
-            joined = ' '.join(sent)
-            self.assertIn('&lt;u&gt;Z&lt;/u&gt;', joined)
-            self.assertIn('&lt;i&gt;Cat&lt;/i&gt;', joined)
-            self.assertNotIn('<u>Z</u>', joined)
         finally:
             m.send_notification_email, m.deliver_email = orig_send, orig_deliver
             os.environ.pop('BREVO_API_KEY', None)

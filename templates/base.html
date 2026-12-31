@@ -114,6 +114,14 @@
     <a href="{{ url_for('finance') }}" class="nav-link {% if request.endpoint in ['finance','finance_import'] %}active{% endif %}">
       <span class="nav-icon">💰</span> <span>{% if session.get('role') in ['super_admin','admin','finance_admin','finance'] %}Donations & Finance{% else %}My Giving & Receipts{% endif %}</span>
     </a>
+    {% if is_finance_admin() %}
+    <a href="{{ url_for('receipts.index') }}" class="nav-link {% if request.endpoint and request.endpoint.startswith('receipts.') and request.endpoint != 'receipts.mine' %}active{% endif %}">
+      <span class="nav-icon">🧾</span> <span>Official Receipts</span>
+    </a>
+    {% endif %}
+    <a href="{{ url_for('receipts.mine') }}" class="nav-link {% if request.endpoint=='receipts.mine' %}active{% endif %}">
+      <span class="nav-icon">📄</span> <span>My Receipts</span>
+    </a>
     <a href="{{ url_for('giving.give_page') }}" data-open-external class="nav-link {% if request.endpoint=='giving.give_page' %}active{% endif %}">
       <span class="nav-icon">💳</span> <span>Give Online</span>
     </a>

@@ -1,0 +1,2 @@
+# Only needed to run the test-suite's PDF checks (they are skipped if this isn't installed)
+pypdf>=4.0

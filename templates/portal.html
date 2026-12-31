@@ -132,8 +132,8 @@
       <div class="card-header">
         <div class="card-title">💰 My Giving History</div>
         <div class="d-flex gap-1">
-          <a href="{{ url_for('donation_receipt', member_id=member.id) }}" class="btn btn-sm btn-outline">📄 View</a>
-          <a href="{{ url_for('donation_receipt_pdf', member_id=member.id) }}" class="btn btn-sm btn-gold">⬇ PDF</a>
+          <a href="{{ url_for('donation_receipt', member_id=member.id) }}" class="btn btn-sm btn-outline">📄 Statement</a>
+          <a href="{{ url_for('receipts.mine') }}" class="btn btn-sm btn-gold">🧾 My Receipts</a>
         </div>
       </div>
       <div class="card-body" style="padding:0;">

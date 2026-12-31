@@ -6,6 +6,7 @@
 {% if fin_admin %}
 <button class="btn btn-gold" onclick="openModal('addDonationModal')">+ Record Donation</button>
 <button class="btn btn-outline" onclick="openModal('addExpenseModal')">+ Add Expense</button>
+<a href="{{ url_for('receipts.index') }}" class="btn btn-outline">🧾 Official Receipts</a>
 <a href="{{ url_for('finance_import') }}" class="btn btn-outline">📥 Import</a>
 <a href="{{ url_for('export_donations') }}" class="btn btn-outline">📤 Export CSV</a>
 {% endif %}
@@ -386,7 +387,7 @@
   <div class="card-header">
     <div class="card-title">💰 My Donation History</div>
     <a href="{{ url_for('donation_receipt', member_id=member.id) }}" class="btn btn-sm btn-outline">
-      📄 Get Annual Receipt
+      📄 Giving statement
     </a>
   </div>
   <div class="card-body" style="padding:0;">

@@ -1,13 +1,18 @@
 {% extends 'base.html' %}
-{% block title %}Donation Receipt — {{ year }}{% endblock %}
-{% block page_title %}💰 Donation Receipt{% endblock %}
+{% block title %}Giving Statement — {{ year }}{% endblock %}
+{% block page_title %}💰 Giving Statement{% endblock %}
 
 {% block topbar_actions %}
-<a href="{{ url_for('donation_receipt_pdf', member_id=member.id, year=year) }}"
-   class="btn btn-gold">⬇ Download PDF Receipt</a>
+{% if is_finance_admin() %}<a href="{{ url_for('receipts.index', year=year) }}" class="btn btn-gold">🧾 Official receipts</a>
+{% else %}<a href="{{ url_for('receipts.mine') }}" class="btn btn-gold">🧾 My official receipts</a>{% endif %}
 {% endblock %}
 
 {% block content %}
+
+<div class="card mb-2" style="border-left:5px solid #f59e0b;"><div class="card-body" style="font-size:0.88rem;">
+  📄 This is a <strong>giving statement</strong> for your records. It is <strong>not</strong> an official tax receipt.
+  Official receipts are issued by the church after year-end and appear under <a href="{{ url_for('receipts.mine') }}">My Receipts</a>.
+</div></div>
 
 <!-- Year selector -->
 <div class="card mb-2">

@@ -1,0 +1,128 @@
+{% extends 'base.html' %}
+{% block title %}Official Receipts {{ year }}{% endblock %}
+{% block page_title %}🧾 Official Receipts{% endblock %}
+
+{% block topbar_actions %}
+{% if is_super %}<a href="{{ url_for('receipts.settings') }}" class="btn btn-outline">⚙ Receipt settings</a>{% endif %}
+<a href="{{ url_for('finance') }}" class="btn btn-outline">← Finance</a>
+{% endblock %}
+
+{% block content %}
+<div class="card mb-2"><div class="card-body" style="padding:14px 20px;">
+  <div class="d-flex align-center gap-2" style="flex-wrap:wrap;">
+    <span class="fs-sm fw-bold text-slate">Year:</span>
+    {% for y in years %}<a href="{{ url_for('receipts.index', year=y) }}" class="btn btn-sm {% if y|string == year %}btn-primary{% else %}btn-outline{% endif %}">{{ y }}</a>{% endfor %}
+  </div>
+</div></div>
+
+{% if missing %}
+<div class="card mb-2" style="border-left:5px solid #dc2626;"><div class="card-body">
+  <div style="font-weight:700;color:#b91c1c;margin-bottom:6px;">Receipts can't be issued yet. Still needed:</div>
+  <ul style="margin:0 0 8px 18px;font-size:0.9rem;">{% for m in missing %}<li>{{ m }}</li>{% endfor %}</ul>
+  <div style="font-size:0.85rem;color:var(--slate);">{% if is_super %}Complete them in <a href="{{ url_for('receipts.settings') }}">Receipt settings</a> (and Church Settings for the address and registration number).{% else %}Ask a super admin to complete these in Receipt settings.{% endif %}</div>
+</div></div>
+{% else %}
+<div class="card mb-2" style="border-left:5px solid #16a34a;"><div class="card-body" style="font-size:0.88rem;">
+  <strong style="color:#166534;">Every receipt will show:</strong> {{ values.charity_name }} · {{ values.charity_address }} · Registration no. {{ values.registration_number }} · issued at {{ values.place_issued }} · signed by {{ values.signer_name }}, {{ values.signer_title }}.
+</div></div>
+{% endif %}
+
+{% if unattached.n or bad or no_address %}
+<div class="card mb-2" style="border-left:5px solid #f59e0b;"><div class="card-body" style="font-size:0.88rem;">
+  <div style="font-weight:700;color:#92400e;margin-bottom:6px;">📋 Check these before issuing {{ year }} receipts</div>
+  <ul style="margin:0 0 0 18px;">
+    {% if unattached.n %}<li><strong>{{ unattached.n }} gift{{ '' if unattached.n == 1 else 's' }} (${{ '%.2f'|format(unattached.total) }}) aren't linked to a member</strong>, so they can't get a receipt. Open them on the Finance page and choose the member.</li>{% endif %}
+    {% if no_address %}<li><strong>{{ no_address }} donor{{ '' if no_address == 1 else 's' }} have no address</strong> on file. CRA requires the donor's address on the receipt. Add it in the Member Directory.</li>{% endif %}
+    {% for b in bad %}<li>Gift #{{ b.id }} ({{ b.donor }}): {{ b.reasons }}. It is left off every receipt until it's fixed.</li>{% endfor %}
+  </ul>
+</div></div>
+{% endif %}
+
+<div class="card mb-2">
+  <div class="card-header">
+    <div class="card-title">Ready to receipt for {{ year }} ({{ to_issue|length }})</div>
+    {% if ready_count and not missing %}
+    <form method="POST" action="{{ url_for('receipts.issue') }}" onsubmit="return confirm('Issue {{ ready_count }} official receipts for {{ year }}? Each gets its own serial number and is then locked.');">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="member_id" value="all">
+      <button class="btn btn-sm btn-gold">Issue all {{ ready_count }} ready</button>
+    </form>
+    {% endif %}
+  </div>
+  <div class="card-body" style="padding:0;">
+    {% for t in to_issue %}
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:11px 20px;{% if not loop.last %}border-bottom:1px solid #f1f1f1;{% endif %}">
+      <div style="flex:1;min-width:200px;"><strong>{{ t.name }}</strong> <span style="color:var(--slate);font-size:0.82rem;">· {{ t.n }} gift{{ '' if t.n == 1 else 's' }} · ${{ '%.2f'|format(t.total) }}</span>
+        {% if not t.address_ok %}<span class="badge badge-inactive">no address</span>{% endif %}</div>
+      <form method="POST" action="{{ url_for('receipts.issue') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="year" value="{{ year }}"><input type="hidden" name="member_id" value="{{ t.member_id }}">
+        <button class="btn btn-xs btn-outline" {% if missing or not t.address_ok %}disabled{% endif %}>Issue receipt</button>
+      </form>
+    </div>
+    {% else %}
+    <div class="empty-state" style="padding:24px;"><p>Nothing waiting. Everyone with gifts in {{ year }} already has a receipt, or no gifts are recorded.</p></div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="card mb-2">
+  <div class="card-header">
+    <div class="card-title">Issued receipts ({{ receipts|length }})</div>
+    {% if receipts and email_ready %}
+    <form method="POST" action="{{ url_for('send_all_receipts') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="year" value="{{ year }}">
+      <button class="btn btn-sm btn-outline">✉ Email everyone not yet notified</button></form>
+    {% endif %}
+  </div>
+  <div class="card-body" style="padding:0;">
+    {% for r in receipts %}
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 20px;{% if not loop.last %}border-bottom:1px solid #f1f1f1;{% endif %}{% if r.status == 'cancelled' %}opacity:.6;{% endif %}">
+      <div style="min-width:96px;font-weight:700;font-family:monospace;color:var(--navy);">{{ r.serial }}</div>
+      <div style="flex:1;min-width:200px;">
+        <div><strong>{{ r.donor_name }}</strong> · ${{ '%.2f'|format(r.eligible_amount) }} · issued {{ r.issued_on }}{% if r.emailed_on %} · ✉ {{ r.emailed_on }}{% endif %}</div>
+        <div style="font-size:0.78rem;color:var(--slate);">
+          {% if r.status == 'cancelled' %}<span class="badge badge-inactive">Cancelled {{ r.cancelled_on }}</span> {{ r.cancel_reason }}
+          {% else %}
+            {% if not r.intact %}<span class="badge badge-inactive" style="background:#fee2e2;color:#991b1b;">⚠ Stored data changed after it was issued</span>{% endif %}
+            {% if r.stale %}<span class="badge badge-scheduled" style="background:#fef3c7;color:#92400e;">⚠ Gifts changed since issued — cancel &amp; replace</span>{% endif %}
+            {% if r.intact and not r.stale %}<span style="color:#166534;">✓ matches the records</span>{% endif %}
+            {% if r.replaces_id %} · replaces an earlier receipt{% endif %}
+          {% endif %}
+        </div>
+      </div>
+      <a class="btn btn-xs btn-outline" href="{{ url_for('receipts.pdf', receipt_id=r.id) }}">PDF</a>
+      {% if r.status == 'issued' %}
+      <form method="POST" action="{{ url_for('receipts.email_one', receipt_id=r.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-xs btn-outline" {% if not email_ready %}disabled title="Email sending isn't set up"{% endif %}>Email</button></form>
+      <button class="btn btn-xs btn-danger" type="button" onclick="openCancel('{{ url_for('receipts.cancel', receipt_id=r.id) }}', '{{ r.serial }}', {{ 'true' if r.stale else 'false' }})">Cancel / replace</button>
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="empty-state" style="padding:24px;"><p>No receipts issued for {{ year }} yet.</p></div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="modal-overlay" id="cancelModal">
+  <div class="modal" style="max-width:480px;">
+    <div class="modal-header"><div class="modal-title" id="cancelTitle">Cancel receipt</div><button class="modal-close" onclick="closeModal('cancelModal')">✕</button></div>
+    <form method="POST" id="cancelForm">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-body">
+        <p style="font-size:0.88rem;color:var(--slate);margin-bottom:10px;">A receipt is never edited or deleted. Cancelling keeps it on file, stamped CANCELLED. A replacement shows both serial numbers.</p>
+        <div class="form-group"><label>Reason *</label><input type="text" name="reason" required maxlength="200" placeholder="e.g. A gift was recorded late and is now included"></div>
+        <label style="display:flex;gap:8px;align-items:flex-start;text-transform:none;letter-spacing:0;font-weight:500;"><input type="checkbox" name="replace" id="replaceBox" style="width:auto;margin-top:3px;"> Issue a replacement now, using the current records</label>
+      </div>
+      <div class="modal-footer"><button type="button" class="btn btn-outline" onclick="closeModal('cancelModal')">Back</button><button class="btn btn-danger">Cancel receipt</button></div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function openCancel(action, serial, stale) {
+    document.getElementById('cancelForm').action = action;
+    document.getElementById('cancelTitle').textContent = 'Cancel receipt ' + serial;
+    document.getElementById('replaceBox').checked = stale;
+    openModal('cancelModal');
+  }
+</script>
+{% endblock %}
