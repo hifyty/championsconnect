@@ -163,6 +163,12 @@
         </div>
         <div class="form-group">
           <label>Who's taking it (choose from church members)</label>
+          {% if departments %}
+          <select id="deptPick" onchange="addDepartment(this)" style="margin-bottom:6px;">
+            <option value="">➕ Add a whole department…</option>
+            {% for dp in departments %}<option value="{{ dp.id }}">{{ dp.name }}</option>{% endfor %}
+          </select>
+          {% endif %}
           <input type="text" id="pickFilter" placeholder="Search people…" oninput="filterPick()" style="margin-bottom:6px;">
           <div class="pick-box" id="pickBox">
             {% for m in all_members %}
@@ -239,6 +245,12 @@
 {% if admin %}
 <script>
   var ADD_URL = "{{ url_for('service.add_item', plan_id=plan.id) }}";
+  var DEPT_MEMBERS = {{ dept_members|tojson }};
+  function addDepartment(sel) {
+    var ids = (DEPT_MEMBERS[sel.value] || []).map(String);
+    document.querySelectorAll('#itemForm input[name="member_ids"]').forEach(function (c) { if (ids.indexOf(c.value) !== -1) { c.checked = true; } });
+    sel.value = '';
+  }
   function filterPick() {
     var q = document.getElementById('pickFilter').value.trim().toLowerCase();
     document.querySelectorAll('#pickBox .pick').forEach(function (el) {

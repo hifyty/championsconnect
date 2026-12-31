@@ -249,6 +249,17 @@
 </div>
 {% endif %}
 
+{% if my_departments %}
+<div class="card mb-2" id="my-departments">
+  <div class="card-header"><div class="card-title">🙌 You serve in</div></div>
+  <div class="card-body" style="display:flex;gap:8px;flex-wrap:wrap;">
+    {% for dp in my_departments %}
+    <a href="{{ url_for('departments.page', slug=dp.slug) }}" style="text-decoration:none;background:#f1f5f9;border-radius:999px;padding:6px 14px;color:var(--navy);font-weight:600;font-size:0.88rem;">{{ dp.icon or '🙌' }} {{ dp.name }}{% if dp.role != 'member' %} <span style="color:var(--slate);font-weight:500;">· {{ dp.role|title }}</span>{% endif %}</a>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
 <!-- My stats -->
 <div class="stats-grid">
   <div class="stat-card blue">

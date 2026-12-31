@@ -1,0 +1,43 @@
+{% extends 'base.html' %}
+{% block title %}Departments{% endblock %}
+{% block page_title %}Departments{% endblock %}
+{% block topbar_actions %}
+<a href="{{ url_for('ministries_page') }}" class="btn btn-outline" target="_blank" rel="noopener">View public page ↗</a>
+<button class="btn btn-gold" onclick="openModal('deptModal')">+ New department</button>
+{% endblock %}
+{% block content %}
+<p style="color:var(--slate);font-size:0.9rem;margin-bottom:16px;">
+  Departments are the teams that serve: Choir, Media, Technical, Ushering, Protocol, Welfare and so on. Each has a public page,
+  a head and a team list. Ministries (Zoe, Teenagers, …) are the groups people belong to, and stay separate.
+</p>
+<div class="card"><div class="card-body" style="padding:0;">
+  {% for d in departments %}
+  <a href="{{ url_for('departments.edit_page', dept_id=d.id) }}" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:14px 20px;{% if not loop.last %}border-bottom:1px solid #f1f1f1;{% endif %}text-decoration:none;color:inherit;{% if not d.is_active %}opacity:.55;{% endif %}">
+    <div style="font-size:1.6rem;">{{ d.icon or '🙌' }}</div>
+    <div style="flex:1;min-width:200px;"><div style="font-weight:700;color:var(--navy);">{{ d.name }}{% if not d.is_active %} <span class="badge badge-inactive">Hidden</span>{% endif %}</div>
+      <div style="color:var(--slate);font-size:0.82rem;">{{ d.tagline or 'No tagline yet' }}</div></div>
+    <div style="color:var(--slate);font-size:0.85rem;">{{ d.people }} {{ 'person' if d.people == 1 else 'people' }}</div>
+    <span style="color:var(--slate);">›</span>
+  </a>
+  {% else %}
+  <div class="empty-state" style="padding:28px;"><p>No departments yet. Tap “+ New department”.</p></div>
+  {% endfor %}
+</div></div>
+
+<div class="modal-overlay" id="deptModal">
+  <div class="modal" style="max-width:480px;">
+    <div class="modal-header"><div class="modal-title">New department</div><button class="modal-close" onclick="closeModal('deptModal')">✕</button></div>
+    <form method="POST" action="{{ url_for('departments.add') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-body">
+        <div class="form-row">
+          <div class="form-group"><label>Icon</label><input type="text" name="icon" maxlength="8" placeholder="🙌" style="max-width:80px;"></div>
+          <div class="form-group" style="flex:3;"><label>Name *</label><input type="text" name="name" required maxlength="80" placeholder="e.g. Media"></div>
+        </div>
+        <div class="form-group"><label>One-line description</label><input type="text" name="tagline" maxlength="140" placeholder="What this team does"></div>
+      </div>
+      <div class="modal-footer"><button type="button" class="btn btn-outline" onclick="closeModal('deptModal')">Cancel</button><button class="btn btn-gold">Create</button></div>
+    </form>
+  </div>
+</div>
+{% endblock %}

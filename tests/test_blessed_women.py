@@ -49,8 +49,8 @@ class BlessedWomen(Base):
         self.assertEqual(self.n("SELECT category FROM news_posts WHERE title='Old cat'"), 'blessedwomen')
         self.assertEqual(self.n("SELECT COUNT(*) FROM finance_categories WHERE name='Women of Zion'"), 0)
         self.assertEqual(self.n("SELECT COUNT(*) FROM finance_categories WHERE name='Blessed Women'"), 1)
-        self.assertEqual(self.n("SELECT answer FROM faq_entries WHERE question LIKE 'About Blessed%'"), 'Blessed Women meets monthly')
-        self.assertEqual(self.n("SELECT keywords FROM faq_entries WHERE question LIKE 'About Blessed%'"), 'women zion')
+        self.assertEqual(self.n("SELECT answer FROM faq_entries WHERE question LIKE ?", 'About Blessed%'), 'Blessed Women meets monthly')
+        self.assertEqual(self.n("SELECT keywords FROM faq_entries WHERE question LIKE ?", 'About Blessed%'), 'women zion')
         m.init_db()                                                                     # running again changes nothing and doesn't fail
         self.assertEqual(self.n("SELECT COUNT(*) FROM finance_categories WHERE name='Blessed Women'"), 1)
 

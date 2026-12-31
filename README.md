@@ -362,3 +362,18 @@ Under **Finance > Official Receipts** (finance admins). Members see theirs under
 * Money columns are double precision on Postgres (plain `REAL` there is single precision and loses cents on large
   amounts); existing columns are converted once, on startup.
 * Code: `blueprints/receipts.py`; tests: `tests/test_receipts.py` (PDF-text checks need `pip install -r requirements-dev.txt`).
+
+## Departments (serving teams)
+
+**Ministries** (Zoe, Teenagers, Men of Valour, Blessed Women, Prayer Band, Children's) are the groups people
+*belong to*. **Departments** (Choir, Media, Technical, Ushering, Protocol, Welfare ...) are the teams that *serve*:
+they make services and church life happen. Both appear on one **Ministries & Departments** page, in two labelled
+sections.
+
+* Events admins and super admins manage them under **Departments** in the menu: details shown on the public page
+  (about, when they meet, how to serve, contact email) and the team (head / assistant / member).
+* Each department has a public page. Names of team members are never shown publicly; signed-in members see the
+  department heads. Members see the teams they serve in on their Home page.
+* In the **Order of Service** editor, pick a department to add its whole team to a part of the service.
+* The six starter departments are created once with generic one-line descriptions; edit, hide or delete them freely.
+* Code: `blueprints/departments.py`; tests: `tests/test_departments.py`.

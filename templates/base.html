@@ -43,6 +43,9 @@
     <a href="{{ url_for('schedule.index') }}" class="nav-link {% if request.endpoint and request.endpoint.startswith('schedule.') %}active{% endif %}">
       <span class="nav-icon">🕒</span> <span>Service Schedule</span>
     </a>
+    <a href="{{ url_for('departments.manage') }}" class="nav-link {% if request.endpoint and request.endpoint.startswith('departments.') and request.endpoint != 'departments.page' %}active{% endif %}">
+      <span class="nav-icon">🧩</span> <span>Departments</span>
+    </a>
     {% endif %}
     {% if has_service_access() %}
     <a href="{{ url_for('service.index') }}" class="nav-link {% if request.endpoint and request.endpoint.startswith('service.') %}active{% endif %}">
@@ -150,7 +153,7 @@
       <span class="nav-icon">🏠</span> <span>House Fellowships</span>
     </a>
     <a href="{{ url_for('ministries_page') }}" class="nav-link {% if request.endpoint=='ministries_page' %}active{% endif %}">
-      <span class="nav-icon">⛪</span> <span>Ministries</span>
+      <span class="nav-icon">⛪</span> <span>Ministries &amp; Departments</span>
     </a>
     <a href="{{ url_for('training.index') }}" class="nav-link {% if request.endpoint and request.endpoint.startswith('training.') %}active{% endif %}">
       <span class="nav-icon">📖</span> <span>Spiritual Development</span>

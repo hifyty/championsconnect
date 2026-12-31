@@ -243,6 +243,8 @@ from blueprints.training import training_bp  # Spiritual Development Training
 app.register_blueprint(training_bp)
 from blueprints.receipts import receipts_bp  # Official donation receipts (CRA)
 app.register_blueprint(receipts_bp)
+from blueprints.departments import departments_bp  # Departments (serving teams)
+app.register_blueprint(departments_bp)
 csrf.exempt(app.view_functions['giving.give_webhook'])  # Stripe server-to-server call, no session/form
 
 def hash_password(password):
@@ -411,6 +413,17 @@ STARTER_SCHEDULE = [
     ('Last Friday Vigil',           'Friday',    '22:00', '23:00', 'Last Friday of each month', None, 0, 0, 0),
     ('Daily Early Morning Prayer',  'Every day', '05:00', '06:00', None, None, 0, 1, 0),
 ]
+
+# Starter departments (name, icon, one-line description). Generic and editable; no leaders or times are assumed.
+STARTER_DEPARTMENTS = [
+    ('Choir',     '🎵', 'Leading the church in worship through song.'),
+    ('Media',     '🎥', 'Capturing, streaming and sharing our services and programmes.'),
+    ('Technical', '🎚️', 'Sound, projection and equipment that keep services running smoothly.'),
+    ('Ushering',  '🤝', 'Welcoming everyone and helping our services run in good order.'),
+    ('Protocol',  '🛡️', 'Hosting guests and special visitors and supporting order at services.'),
+    ('Welfare',   '💛', 'Caring for members and families in need.'),
+]
+
 
 def _seed_service_schedule(db):
     for name, day, start, end, when, details, inp, zoom, streamed in STARTER_SCHEDULE:
@@ -1281,6 +1294,38 @@ def init_db():
         except Exception as _e:        # e.g. a "Blessed Women" category already exists: leave it as is
             print(f"[rename] skipped: {_e}")
 
+    # Departments = serving teams (see blueprints/departments.py). The six below are created ONCE, when the table
+    # is first made; after that they are yours to edit, hide or delete and are never re-added.
+    departments_existed = _table_exists(db, 'departments')
+    _exec_script(db, """
+        CREATE TABLE IF NOT EXISTS departments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            slug TEXT NOT NULL UNIQUE,
+            tagline TEXT,
+            description TEXT,
+            meets TEXT,
+            how_to_join TEXT,
+            contact_email TEXT,
+            icon TEXT,
+            is_active INTEGER DEFAULT 1,
+            sort_order INTEGER DEFAULT 0,
+            created_on TEXT
+        );
+        CREATE TABLE IF NOT EXISTS department_members (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            department_id INTEGER NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
+            member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+            role TEXT NOT NULL DEFAULT 'member',
+            joined_on TEXT,
+            UNIQUE(department_id, member_id)
+        );
+    """)
+    if not departments_existed:
+        for i, (nm, icon, tag) in enumerate(STARTER_DEPARTMENTS, 1):
+            _exec(db, "INSERT INTO departments (name, slug, tagline, icon, is_active, sort_order, created_on) VALUES (?,?,?,?,1,?,?)",
+                  (nm, nm.lower(), tag, icon, i, date.today().isoformat()))
+
     # Official donation receipts (see blueprints/receipts.py): issued once, then locked.
     _exec_script(db, """
         CREATE TABLE IF NOT EXISTS receipts (
@@ -1966,6 +2011,10 @@ def dashboard():
         from blueprints.service import upcoming_parts
         my_service_parts = upcoming_parts(my_member['id']) if my_member else []
 
+        # Teams this member serves in
+        from blueprints.departments import my_departments
+        my_depts = my_departments(my_member['id']) if my_member else []
+
         # What's coming up (shown near the top of Home)
         upcoming_events = query_db(
             "SELECT * FROM events WHERE event_date>=? ORDER BY event_date, start_time LIMIT 3",
@@ -1989,7 +2038,7 @@ def dashboard():
             pinned_news=pinned_news, daily_verse=daily_verse,
             my_fellowship=my_fellowship,
         pending_fellowship_req=pending_fellowship_req, is_choir=is_choir,
-            my_service_parts=my_service_parts, upcoming_events=upcoming_events,
+            my_service_parts=my_service_parts, upcoming_events=upcoming_events, my_departments=my_depts,
             total_donations=0, upcoming_duties=[], recent_donations=[], member_breakdown=[])
 
 
@@ -4889,7 +4938,8 @@ def ministries_page():
     that have their own dedicated page (Zoe Young Adults) and gives the
     rest a short description for now."""
     settings = get_church_settings()
-    return render_template('ministries.html', settings=settings,
+    from blueprints.departments import active_departments
+    return render_template('ministries.html', settings=settings, departments=active_departments(),
                             is_logged_in=('user_id' in session))
 
 

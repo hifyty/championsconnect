@@ -1,0 +1,69 @@
+{% extends 'base.html' %}
+{% block title %}{{ dept.name }} · Departments{% endblock %}
+{% block page_title %}{{ dept.icon or '🙌' }} {{ dept.name }}{% endblock %}
+{% block topbar_actions %}
+<a href="{{ url_for('departments.manage') }}" class="btn btn-outline">← Departments</a>
+{% if dept.is_active %}<a href="{{ url_for('departments.page', slug=dept.slug) }}" class="btn btn-outline" target="_blank" rel="noopener">View page ↗</a>{% endif %}
+{% endblock %}
+{% block content %}
+<div class="card mb-2">
+  <div class="card-header"><div class="card-title">Details shown on the public page</div>
+    <form method="POST" action="{{ url_for('departments.toggle', dept_id=dept.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-sm btn-outline">{{ 'Hide this department' if dept.is_active else 'Show this department' }}</button>
+    </form>
+  </div>
+  <form method="POST" action="{{ url_for('departments.edit', dept_id=dept.id) }}" class="card-body">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-row">
+      <div class="form-group"><label>Icon</label><input type="text" name="icon" maxlength="8" value="{{ dept.icon or '' }}" style="max-width:80px;"></div>
+      <div class="form-group" style="flex:3;"><label>Name *</label><input type="text" name="name" required maxlength="80" value="{{ dept.name }}"></div>
+    </div>
+    <div class="form-group"><label>One-line description</label><input type="text" name="tagline" maxlength="140" value="{{ dept.tagline or '' }}"></div>
+    <div class="form-group"><label>About</label><textarea name="description" rows="4" maxlength="1500">{{ dept.description or '' }}</textarea></div>
+    <div class="form-group"><label>When we meet</label><input type="text" name="meets" maxlength="200" value="{{ dept.meets or '' }}" placeholder="e.g. Rehearsal Thursdays 7:00 PM"></div>
+    <div class="form-group"><label>How to serve</label><textarea name="how_to_join" rows="2" maxlength="500">{{ dept.how_to_join or '' }}</textarea></div>
+    <div class="form-group"><label>Contact email (shown publicly)</label><input type="email" name="contact_email" maxlength="120" value="{{ dept.contact_email or '' }}"></div>
+    <button class="btn btn-gold">Save details</button>
+  </form>
+</div>
+
+<div class="card mb-2">
+  <div class="card-header"><div class="card-title">➕ Add to the team</div></div>
+  <div class="card-body">
+    <form method="POST" action="{{ url_for('departments.add_member', dept_id=dept.id) }}" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-group" style="flex:2;min-width:220px;margin:0;"><label>Member</label>
+        <select name="member_id" required><option value="">Choose a member…</option>
+          {% for m in available %}<option value="{{ m.id }}">{{ m.first_name }} {{ m.last_name }}{% if not m.user_id %} (no login){% endif %}</option>{% endfor %}
+        </select></div>
+      <div class="form-group" style="min-width:130px;margin:0;"><label>Role</label>
+        <select name="role">{% for r in roles|reverse %}<option value="{{ r }}" {% if r == 'member' %}selected{% endif %}>{{ labels[r] }}</option>{% endfor %}</select></div>
+      <button class="btn btn-gold">Add</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><div class="card-title">👥 The team ({{ roster|length }})</div></div>
+  <div class="card-body" style="padding:0;">
+    {% for r in roster %}
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:11px 20px;{% if not loop.last %}border-bottom:1px solid #f1f1f1;{% endif %}">
+      <div style="flex:1;min-width:200px;font-weight:700;color:var(--navy);">{{ r.first_name }} {{ r.last_name }}
+        {% if not r.user_id %}<span style="background:#fef3c7;color:#92400e;border-radius:6px;font-size:0.68rem;font-weight:700;padding:1px 6px;">no login</span>{% endif %}</div>
+      <form method="POST" action="{{ url_for('departments.set_role', dm_id=r.id) }}" style="display:flex;gap:6px;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <select name="role" style="padding:5px 8px;border:1.5px solid var(--ivory2);border-radius:6px;font-size:0.8rem;">
+          {% for ro in roles %}<option value="{{ ro }}" {% if ro == r.role %}selected{% endif %}>{{ labels[ro] }}</option>{% endfor %}
+        </select><button class="btn btn-xs btn-outline">Save</button>
+      </form>
+      <form method="POST" action="{{ url_for('departments.remove_member', dm_id=r.id) }}" onsubmit="return confirm('Remove this person from the team?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-xs btn-danger">Remove</button>
+      </form>
+    </div>
+    {% else %}
+    <div class="empty-state" style="padding:24px;"><p>Nobody on this team yet.</p></div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

@@ -29,6 +29,8 @@
     h1 { font-family: 'Playfair Display', serif; font-size: 1.7rem; color: var(--navy); margin-bottom: 6px; }
     .subtitle { font-size: 0.9rem; color: var(--slate); margin-bottom: 26px; line-height: 1.6; }
 
+    .sec-label { font-size: 0.72rem; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: var(--gold); margin: 0 0 12px; }
+    .sec-label span { color: var(--slate); font-weight: 500; letter-spacing: 0; text-transform: none; }
     .min-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
     @media (max-width: 560px) { .min-grid { grid-template-columns: 1fr; } }
 
@@ -65,9 +67,10 @@
 
   <div class="wrap">
     <div class="page-card">
-      <h1>Ministries</h1>
+      <h1>Ministries &amp; Departments</h1>
       <p class="subtitle">A place to belong, wherever you are in life.</p>
 
+      <div class="sec-label">Ministries <span>· the groups we belong to</span></div>
       <div class="min-grid">
         <a class="min-card linked" href="{{ url_for('zoe_page') }}">
           <div class="min-icon">🧑‍🤝‍🧑</div>
@@ -111,6 +114,20 @@
           <div class="min-link">View page →</div>
         </a>
       </div>
+
+      {% if departments %}
+      <div class="sec-label" style="margin-top:30px;">Departments <span>· the teams that serve</span></div>
+      <div class="min-grid">
+        {% for d in departments %}
+        <a class="min-card linked" href="{{ url_for('departments.page', slug=d.slug) }}">
+          <div class="min-icon">{{ d.icon or '🙌' }}</div>
+          <div class="min-title">{{ d.name }}</div>
+          <div class="min-desc">{{ d.tagline or '' }}</div>
+          <div class="min-link">View page →</div>
+        </a>
+        {% endfor %}
+      </div>
+      {% endif %}
 
       <p class="note"><a href="{{ url_for('contact_page') }}">Contact Us</a> · {{ settings.org_name or 'RCCG Champions Parish' }}</p>
     </div>

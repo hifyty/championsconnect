@@ -237,12 +237,15 @@ def view(plan_id):
             my_parts.append(it)
 
     admin = a.is_events_admin()
-    all_members = []
+    all_members, departments, dept_members = [], [], {}
     if admin:
         all_members = [dict(r) for r in a.query_db(
             "SELECT id, first_name, last_name, user_id FROM members WHERE status='active' ORDER BY first_name, last_name")]
+        departments = [dict(r) for r in a.query_db("SELECT id, name FROM departments WHERE is_active=1 ORDER BY sort_order, name")]
+        for r in a.query_db("SELECT department_id, member_id FROM department_members"):
+            dept_members.setdefault(str(r['department_id']), []).append(r['member_id'])
     return render_template('service_plan.html', plan=plan, items=items, my_parts=my_parts,
-                           admin=admin, all_members=all_members)
+                           admin=admin, all_members=all_members, departments=departments, dept_members=dept_members)
 
 
 # ───────────────────────── editing (events admin) ─────────────────────────
