@@ -499,8 +499,14 @@ class MoneyPrecision(ReceiptCase):
         with m.app.app_context():
             m.execute_db("ALTER TABLE donations ALTER COLUMN amount TYPE REAL")
         self.assertEqual(self.n("SELECT data_type FROM information_schema.columns WHERE table_schema='public' AND table_name='donations' AND column_name='amount'"), 'real')
+        amounts = [1234.56, 99999.99, 0.1, 100000.01, 5.0]
+        for amt in amounts:
+            self.gift('memberA', amt)
         m.init_db()
         self.assertEqual(self.n("SELECT data_type FROM information_schema.columns WHERE table_schema='public' AND table_name='donations' AND column_name='amount'"), 'double precision')
+        with m.app.app_context():
+            kept = [r['amount'] for r in m.query_db("SELECT amount FROM donations WHERE member_id=? ORDER BY id", [self.mid['memberA']])]
+        self.assertEqual(kept, amounts)                          # the cents survive the conversion (99,999.99 must NOT become 100,000.00)
 
 
 if __name__ == '__main__':

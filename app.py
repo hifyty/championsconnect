@@ -1076,13 +1076,14 @@ def init_db():
         pass
 
     # Money columns made earlier on Postgres are single precision (about 7 significant digits: cents are lost above
-    # roughly $100,000 and sums drift). Convert them once to double precision, rounding to cents.
+    # roughly $100,000 and sums drift). Convert them once to double precision, rounding to cents. (Going through
+    # double precision first matters: a direct real->numeric cast keeps only 6 digits, turning 99,999.99 into 100,000.00.)
     if USE_POSTGRES:
         for _tbl in ('donations', 'expenses'):
             try:
                 _row = _exec(db, "SELECT data_type FROM information_schema.columns WHERE table_schema='public' AND table_name=? AND column_name='amount'", (_tbl,)).fetchone()
                 if _row and _row['data_type'] == 'real':
-                    _exec(db, f"ALTER TABLE {_tbl} ALTER COLUMN amount TYPE DOUBLE PRECISION USING ROUND(amount::numeric, 2)::double precision")
+                    _exec(db, f"ALTER TABLE {_tbl} ALTER COLUMN amount TYPE DOUBLE PRECISION USING ROUND(amount::double precision::numeric, 2)::double precision")
                     db.commit()
             except Exception as _e:
                 print(f"[money] could not convert {_tbl}.amount: {_e}")
