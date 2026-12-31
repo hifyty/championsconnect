@@ -10,6 +10,7 @@ from email.mime.text import MIMEText
 from datetime import datetime, date, timedelta, timezone
 from functools import wraps
 from html import escape as html_escape
+from urllib.parse import urlparse
 from finance_validation import (parse_amount, parse_iso_date, clean_text, clean_year,
                                 change_summary, SafeCsvWriter)
 
@@ -27,13 +28,38 @@ app.config['MAX_CONTENT_LENGTH'] = 20 * 1024 * 1024   # biggest request accepted
 app.secret_key = os.environ.get('SECRET_KEY') or secrets.token_hex(32)
 DATABASE = os.environ.get('DATABASE_PATH') or os.path.join(os.path.dirname(__file__), 'church.db')
 
+# ── Security settings ──────────────────────────────────────────────────
+# Render (and any host that sets SECURE_COOKIES / TRUST_PROXY) puts a proxy in front of the app. We then
+#  * trust ONE proxy hop for the visitor's real IP and for http/https, so rate limits and the audit log see the
+#    visitor and not Render's proxy, and the site knows it is being served over https;
+#  * mark the session cookie "Secure" (https only). Locally (plain http) both stay off so development still works.
+def _trust_proxy(environ):
+    return bool(environ.get('RENDER') or environ.get('TRUST_PROXY'))
+
+def _secure_cookies(environ):
+    return bool(environ.get('RENDER') or environ.get('SECURE_COOKIES'))
+
+if not os.environ.get('SECRET_KEY'):
+    print("[security] WARNING: SECRET_KEY is not set. A random key is used, so everyone is signed out whenever the "
+          "app restarts. Set SECRET_KEY in the environment (Render > Environment).")
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,            # JavaScript can't read the session cookie
+    SESSION_COOKIE_SAMESITE='Lax',           # not sent with cross-site POSTs (a second CSRF layer)
+    SESSION_COOKIE_SECURE=_secure_cookies(os.environ),
+    PERMANENT_SESSION_LIFETIME=timedelta(days=14),   # sign-in expires after 14 days without use
+)
+if _trust_proxy(os.environ):
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+
 # CSRF protection on every POST/PUT/PATCH/DELETE request -- every <form> in
 # templates/ carries a hidden csrf_token field (added app-wide; see git log).
-# Three endpoints are deliberately exempted below because they can't carry a
-# form-rendered token: a Stripe server-to-server webhook, and two JS fetch()
+# A few endpoints are deliberately exempted below because they can't carry a
+# form-rendered token: a Stripe server-to-server webhook, and public JS fetch()
 # calls that have their own narrower protections (unique-constraint on
 # votes/likes, and the QA join flow is meant to be usable by anyone with the
-# join code, logged in or not).
+# join code, logged in or not). The Q&A moderator action is NOT exempt any more:
+# its fetch() sends the token in an X-CSRFToken header.
 from flask_wtf import CSRFProtect
 csrf = CSRFProtect(app)
 
@@ -247,8 +273,28 @@ from blueprints.departments import departments_bp  # Departments (serving teams)
 app.register_blueprint(departments_bp)
 csrf.exempt(app.view_functions['giving.give_webhook'])  # Stripe server-to-server call, no session/form
 
-def hash_password(password):
-    return hashlib.sha256(password.encode()).hexdigest()
+# Salted, slow password hashing (see passwords.py). Older unsalted SHA-256 passwords still work and are
+# upgraded to the new format the next time each person signs in.
+from passwords import hash_password, verify_password, is_legacy_hash, validate_new_password, DUMMY_HASH
+
+
+def set_password(user_id, new_password, keep_session=False):
+    """Save a new password and record WHEN, which signs the person out of every other device.
+    keep_session=True is for someone changing their OWN password: this device stays signed in."""
+    stamp = _utcnow().isoformat()
+    execute_db("UPDATE users SET password_hash=?, password_changed_at=? WHERE id=?", [hash_password(new_password), stamp, user_id])
+    if keep_session and session.get('user_id') == user_id:
+        session['pw_stamp'] = stamp
+
+
+def safe_back(default_url):
+    """Where to send someone 'back': the page they came from, but ONLY if it is this site."""
+    ref = request.referrer
+    if ref:
+        p = urlparse(ref)
+        if p.scheme in ('http', 'https') and p.netloc == request.host:
+            return ref
+    return default_url
 
 def audit(action, target_type=None, target_id=None, target_name=None, detail=None):
     """Write an entry to the audit log. Call after any significant action."""
@@ -1132,6 +1178,7 @@ def init_db():
         ('phone',                'TEXT'),
         ('reason_for_joining',   'TEXT'),
         ('account_status',       "TEXT DEFAULT 'active'"),
+        ('password_changed_at',  'TEXT'),
     ]:
         try:
             _exec(db, f"ALTER TABLE users ADD COLUMN {col} {definition}")
@@ -1325,6 +1372,16 @@ def init_db():
         for i, (nm, icon, tag) in enumerate(STARTER_DEPARTMENTS, 1):
             _exec(db, "INSERT INTO departments (name, slug, tagline, icon, is_active, sort_order, created_on) VALUES (?,?,?,?,1,?,?)",
                   (nm, nm.lower(), tag, icon, i, date.today().isoformat()))
+
+    # Wrong-password log, used to pause sign-in for one email after too many wrong guesses.
+    _exec_script(db, """
+        CREATE TABLE IF NOT EXISTS login_failures (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL,
+            failed_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_login_failures_email ON login_failures (email, failed_at);
+    """)
 
     # Official donation receipts (see blueprints/receipts.py): issued once, then locked.
     _exec_script(db, """
@@ -1614,6 +1671,51 @@ def login_required(f):
         return f(*args, **kwargs)
     return decorated
 
+@app.after_request
+def _security_headers(resp):
+    h = resp.headers
+    h.setdefault('X-Content-Type-Options', 'nosniff')
+    h.setdefault('X-Frame-Options', 'SAMEORIGIN')                       # nobody else can put our pages in a frame
+    h.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+    h.setdefault('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+    h.setdefault('Content-Security-Policy', "frame-ancestors 'self'; base-uri 'self'; object-src 'none'")
+    if request.is_secure:
+        h.setdefault('Strict-Transport-Security', 'max-age=31536000')   # browsers insist on https from now on
+    # Pages shown to a signed-in person are private: never keep them in a browser or proxy cache, so the Back
+    # button on a shared phone can't show someone else's giving or receipts after they sign out.
+    if request.endpoint != 'static' and 'user_id' in session and 'Cache-Control' not in h:
+        h['Cache-Control'] = 'private, no-store'
+    return resp
+
+
+@app.before_request
+def _sync_session_with_database():
+    """Check the signed-in person against the database on every request, so that:
+      * changing someone's role (e.g. removing Finance Admin) takes effect at once, not at their next login
+      * a deleted account is signed out immediately
+      * after a password change or reset, every OTHER device is signed out"""
+    if 'user_id' not in session or request.endpoint in (None, 'static'):
+        return
+    user = query_db("SELECT id, role, first_name, last_name, account_status, password_changed_at FROM users WHERE id=?",
+                    [session['user_id']], one=True)
+    if not user or user['account_status'] == 'deleted':
+        session.clear()
+        flash('Please sign in again.', 'warning')
+        return redirect(url_for('login'))
+    stamp = user['password_changed_at'] or ''
+    if 'pw_stamp' not in session:                      # a session from before this check existed: adopt the current stamp
+        session['pw_stamp'] = stamp
+    elif session['pw_stamp'] != stamp:
+        session.clear()
+        flash('Your password was changed, so please sign in again.', 'info')
+        return redirect(url_for('login'))
+    if session.get('role') != user['role']:
+        session['role'] = user['role']
+    full_name = f"{user['first_name']} {user['last_name']}"
+    if session.get('name') != full_name:
+        session['name'] = full_name
+
+
 @app.before_request
 def _force_default_password_change():
     """If this session logged in with the published default admin
@@ -1754,7 +1856,9 @@ def choir_view_required(f):
 
 def get_current_user():
     if 'user_id' in session:
-        return query_db("SELECT * FROM users WHERE id=?", [session['user_id']], one=True)
+        if getattr(g, '_current_user', None) is None:
+            g._current_user = query_db("SELECT * FROM users WHERE id=?", [session['user_id']], one=True)
+        return g._current_user
     return None
 
 @app.context_processor
@@ -1770,21 +1874,50 @@ def inject_globals():
 
 # ─────────── AUTH ROUTES ───────────
 
+LOGIN_LOCK_THRESHOLD = 8       # wrong passwords for ONE email within the window ...
+LOGIN_LOCK_MINUTES   = 15      # ... and sign-in for that email pauses (Forgot password still works)
+
+
+def _recent_login_failures(email):
+    cutoff = (_utcnow() - timedelta(minutes=LOGIN_LOCK_MINUTES)).strftime('%Y-%m-%d %H:%M:%S')
+    return query_db("SELECT COUNT(*) AS n FROM login_failures WHERE email=? AND failed_at>=?", [email, cutoff], one=True)['n']
+
+
+def _record_login_failure(email):
+    if not email:
+        return
+    now = _utcnow()
+    execute_db("INSERT INTO login_failures (email, failed_at) VALUES (?,?)", [email, now.strftime('%Y-%m-%d %H:%M:%S')])
+    execute_db("DELETE FROM login_failures WHERE failed_at<?", [(now - timedelta(days=1)).strftime('%Y-%m-%d %H:%M:%S')])
+    if _recent_login_failures(email) == LOGIN_LOCK_THRESHOLD:
+        audit('LOGIN_LOCKED', 'user', None, email, f'{LOGIN_LOCK_THRESHOLD} wrong passwords in {LOGIN_LOCK_MINUTES} minutes')
+
+
 @app.route('/login', methods=['GET','POST'])
 @limiter.limit("10 per minute", methods=["POST"])
 def login():
     if 'user_id' in session:
         return redirect(url_for('dashboard'))
     if request.method == 'POST':
-        email = request.form.get('email','').strip().lower()
-        user  = query_db("SELECT * FROM users WHERE email=?", [email], one=True)
-        if user and user['account_status'] == 'deleted':
-            flash('This account has been deleted.', 'danger')
+        email    = request.form.get('email', '').strip().lower()[:120]
+        password = request.form.get('password', '')
+        user     = query_db("SELECT * FROM users WHERE email=?", [email], one=True)
+        if email and _recent_login_failures(email) >= LOGIN_LOCK_THRESHOLD:
+            verify_password(DUMMY_HASH, password)          # do the same work as a normal attempt
+            flash(f'Too many sign-in attempts. Please wait {LOGIN_LOCK_MINUTES} minutes, or use "Forgot password?".', 'danger')
             return render_template('login.html')
-        if user and user['password_hash'] == hash_password(request.form.get('password','')):
-            session['user_id'] = user['id']
-            session['role']    = user['role']
-            session['name']    = f"{user['first_name']} {user['last_name']}"
+        # Always check a hash -- a real one, or a dummy -- so a wrong email and a wrong password look and feel the same.
+        valid = verify_password(user['password_hash'] if user else DUMMY_HASH, password)
+        if user and valid and user['account_status'] != 'deleted':
+            session.clear()                                # a fresh session on every sign-in (blocks session fixation)
+            session.permanent = True
+            session['user_id']  = user['id']
+            session['role']     = user['role']
+            session['name']     = f"{user['first_name']} {user['last_name']}"
+            session['pw_stamp'] = user['password_changed_at'] or ''
+            execute_db("DELETE FROM login_failures WHERE email=?", [email])
+            if is_legacy_hash(user['password_hash']):      # upgrade an old unsalted hash while we hold the password
+                execute_db("UPDATE users SET password_hash=? WHERE id=?", [hash_password(password), user['id']])
             # Check if this user is a choir member — used to show/hide choir nav
             choir_check = query_db("""SELECT cm.id FROM choir_members cm
                 JOIN members m ON cm.member_id=m.id
@@ -1792,17 +1925,15 @@ def login():
                 [user['id'], user['email']], one=True)
             session['is_choir_member'] = choir_check is not None
             audit('LOGIN', 'user', user['id'], f"{user['first_name']} {user['last_name']}")
-            # Published default credential (used to live in plain text in the
-            # README) -- force a password change before anything else, every
-            # time, until it's actually rotated. Doesn't touch the DB; purely
-            # a login-time check against the known default hash.
-            if user['password_hash'] == hash_password('admin123') and user['email'] == 'admin@championschoir.ca':
+            # The default admin password used to be published in the README: force a change, every time, until rotated.
+            if user['email'] == 'admin@championschoir.ca' and password == 'admin123':
                 session['force_password_change'] = True
                 flash('You are signed in with the published default password. For security, please change it now before continuing.', 'danger')
                 return redirect(url_for('church_settings_page'))
-            flash(f"Welcome back, {user['first_name']}! 🙌",'success')
+            flash(f"Welcome back, {user['first_name']}! 🙌", 'success')
             return redirect(url_for('dashboard'))
-        flash('Invalid email or password.','danger')
+        _record_login_failure(email)
+        flash('Invalid email or password.', 'danger')
     return render_template('login.html')
 
 @app.route('/signup', methods=['GET','POST'])
@@ -1821,8 +1952,9 @@ def signup():
         if not all([email, pw, first, last]):
             flash('First name, last name, email and password are required.', 'danger')
             return render_template('signup.html', fellowships=fellowships)
-        if len(pw) < 6:
-            flash('Password must be at least 6 characters.', 'danger')
+        pw_problem = validate_new_password(pw, email)
+        if pw_problem:
+            flash(pw_problem, 'danger')
             return render_template('signup.html', fellowships=fellowships)
         if query_db("SELECT id FROM users WHERE email=?", [email], one=True):
             flash('That email is already registered. Please log in.', 'danger')
@@ -2309,7 +2441,7 @@ def toggle_mailing_list(member_id):
         new_val = 0 if member['on_mailing_list'] else 1
         execute_db("UPDATE members SET on_mailing_list=? WHERE id=?", [new_val, member_id])
         flash(f'{member["first_name"]} {"added to" if new_val else "removed from"} mailing list.','success')
-    return redirect(request.referrer or url_for('email_blast'))
+    return redirect(safe_back(url_for('email_blast')))
 
 
 # ─────────── FINANCE ───────────
@@ -2924,7 +3056,7 @@ def delete_my_account():
     historical donations need to be reconciled, but the person can never log
     in again and their phone/reason-for-joining are wiped."""
     user = get_current_user()
-    if not user or user['password_hash'] != hash_password(request.form.get('password', '')):
+    if not user or not verify_password(user['password_hash'], request.form.get('password', '')):
         flash('Incorrect password — account not deleted.', 'danger')
         return redirect(url_for('member_portal'))
 
@@ -2951,17 +3083,17 @@ def change_password():
         new_pw  = request.form.get('new_password','')
         confirm = request.form.get('confirm_password','')
         user    = get_current_user()
-        if user['password_hash'] != hash_password(current):
+        if not verify_password(user['password_hash'], current):
             flash('Current password is incorrect.', 'danger')
             return render_template('change_password.html')
-        if len(new_pw) < 6:
-            flash('New password must be at least 6 characters.', 'danger')
+        problem = validate_new_password(new_pw, user['email'])
+        if problem:
+            flash(problem, 'danger')
             return render_template('change_password.html')
         if new_pw != confirm:
             flash('New passwords do not match.', 'danger')
             return render_template('change_password.html')
-        execute_db("UPDATE users SET password_hash=? WHERE id=?",
-            [hash_password(new_pw), session['user_id']])
+        set_password(session['user_id'], new_pw, keep_session=True)
         flash('Password changed successfully! ✅', 'success')
         return redirect(url_for('member_portal'))
     return render_template('change_password.html')
@@ -2970,10 +3102,13 @@ def change_password():
 @super_admin_required
 def admin_reset_password(user_id):
     new_pw = request.form.get('new_password','')
-    if len(new_pw) < 6:
-        flash('Password must be at least 6 characters.', 'danger')
+    target = query_db("SELECT email FROM users WHERE id=?", [user_id], one=True)
+    problem = validate_new_password(new_pw, target['email'] if target else None)
+    if problem:
+        flash(problem, 'danger')
         return redirect(url_for('members'))
-    execute_db("UPDATE users SET password_hash=? WHERE id=?", [hash_password(new_pw), user_id])
+    set_password(user_id, new_pw, keep_session=(user_id == session.get('user_id')))
+    audit('PASSWORD_RESET_BY_ADMIN', 'user', user_id, None, 'Set by a super admin')
     flash('Password reset successfully!', 'success')
     return redirect(url_for('members'))
 
@@ -3104,13 +3239,14 @@ def reset_password(token):
     if request.method == 'POST':
         new_pw  = request.form.get('new_password', '')
         confirm = request.form.get('confirm_password', '')
-        if len(new_pw) < 6:
-            flash('Password must be at least 6 characters.', 'danger')
+        problem = validate_new_password(new_pw, user['email'])
+        if problem:
+            flash(problem, 'danger')
             return _page(valid=True, token=token)
         if new_pw != confirm:
             flash('Passwords do not match.', 'danger')
             return _page(valid=True, token=token)
-        execute_db("UPDATE users SET password_hash=? WHERE id=?", [hash_password(new_pw), user['id']])
+        set_password(user['id'], new_pw)             # signs the person out everywhere else
         execute_db("UPDATE password_resets SET used=1 WHERE user_id=?", [user['id']])
         audit('PASSWORD_RESET_COMPLETED', 'user', user['id'],
               f"{user['first_name']} {user['last_name']}", 'via emailed link')
@@ -3898,10 +4034,13 @@ def delete_user(user_id):
 @super_admin_required
 def super_reset_password(user_id):
     new_pw = request.form.get('new_password','')
-    if len(new_pw) < 6:
-        flash('Password must be at least 6 characters.', 'danger')
+    target = query_db("SELECT email FROM users WHERE id=?", [user_id], one=True)
+    problem = validate_new_password(new_pw, target['email'] if target else None)
+    if problem:
+        flash(problem, 'danger')
         return redirect(url_for('admin_users'))
-    execute_db("UPDATE users SET password_hash=? WHERE id=?", [hash_password(new_pw), user_id])
+    set_password(user_id, new_pw, keep_session=(user_id == session.get('user_id')))
+    audit('PASSWORD_RESET_BY_ADMIN', 'user', user_id, None, 'Set by a super admin')
     flash('Password reset successfully.', 'success')
     return redirect(url_for('admin_users'))
 
@@ -4269,7 +4408,6 @@ def qa_manage(session_id):
     return render_template('qa_manage.html', qa_s=qa_s, questions=questions)
 
 @app.route('/qa/question/<int:q_id>/action', methods=['POST'])
-@csrf.exempt  # called via fetch() from the moderator dashboard, not a <form>
 @events_required
 def qa_question_action(q_id):
     action = request.form.get('action')
@@ -5048,7 +5186,7 @@ def children_ministry_page():
 @app.errorhandler(413)
 def _too_large(e):
     flash('That file is too large. Class manuals can be up to 15 MB.', 'danger')
-    return redirect(request.referrer or url_for('dashboard'))
+    return redirect(safe_back(url_for('dashboard')))
 
 
 @app.route('/privacy')
@@ -5224,15 +5362,15 @@ def admin_change_own_password():
     new_pw  = request.form.get('new_password', '')
     confirm = request.form.get('confirm_password', '')
     user    = get_current_user()
-    if user['password_hash'] != hash_password(current):
+    problem = validate_new_password(new_pw, user['email'])
+    if not verify_password(user['password_hash'], current):
         flash('Current password is incorrect.', 'danger')
-    elif len(new_pw) < 6:
-        flash('New password must be at least 6 characters.', 'danger')
+    elif problem:
+        flash(problem, 'danger')
     elif new_pw != confirm:
         flash('New passwords do not match.', 'danger')
     else:
-        execute_db("UPDATE users SET password_hash=? WHERE id=?",
-            [hash_password(new_pw), session['user_id']])
+        set_password(session['user_id'], new_pw, keep_session=True)
         audit('PASSWORD_CHANGED', 'user', session.get('user_id'), 'Admin password change')
         session.pop('force_password_change', None)
         flash('Password updated successfully! ✅', 'success')
@@ -5580,4 +5718,6 @@ if __name__ == '__main__':
     print(f"  🌐 Open: http://localhost:{PORT}")
     print("  Press Ctrl+C to stop")
     print("="*50 + "\n")
-    app.run(debug=True, port=PORT, host='0.0.0.0')
+    # Debug mode (an interactive debugger anyone on the network could use) and listening on every network
+    # address are opt-in: FLASK_DEBUG=1 and HOST=0.0.0.0.
+    app.run(debug=os.environ.get('FLASK_DEBUG') == '1', port=PORT, host=os.environ.get('HOST', '127.0.0.1'))

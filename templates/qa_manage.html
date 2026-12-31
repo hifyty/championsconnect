@@ -137,7 +137,7 @@ async function qAction(qId, action) {
   if (action === 'delete' && !confirm('Delete this question permanently?')) return;
   const resp = await fetch(`/qa/question/${qId}/action`, {
     method: 'POST',
-    headers: {'Content-Type':'application/x-www-form-urlencoded'},
+    headers: {'Content-Type':'application/x-www-form-urlencoded', 'X-CSRFToken': '{{ csrf_token() }}'},
     body: `action=${action}`
   });
   const data = await resp.json();

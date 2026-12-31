@@ -377,3 +377,25 @@ sections.
 * In the **Order of Service** editor, pick a department to add its whole team to a part of the service.
 * The six starter departments are created once with generic one-line descriptions; edit, hide or delete them freely.
 * Code: `blueprints/departments.py`; tests: `tests/test_departments.py`.
+
+## Security
+
+* **Passwords** are stored with a salted, slow hash (scrypt) in `passwords.py`. Accounts created before this change
+  still sign in, and are upgraded to the new format the next time each person signs in. New passwords must be at
+  least 8 characters and not a common one.
+* **Sign-in protection:** a fresh session on every sign-in (no session fixation); a wrong email and a wrong password
+  look and take the same; 8 wrong passwords for one email pause sign-in for that email for 15 minutes ("Forgot password"
+  still works) and are logged; sign-in lasts 14 days.
+* **Changes take effect at once:** every request re-checks the person against the database, so removing a role
+  (for example Finance Admin) or deleting an account works immediately, and changing or resetting a password
+  signs that person out on every other device.
+* **Cookies and headers:** HttpOnly, SameSite=Lax and (on Render) Secure cookies; `X-Content-Type-Options`,
+  `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, a frame/base/object Content-Security-Policy, HSTS over
+  https, and `no-store` on every page shown to a signed-in person. A full script-source CSP is not set, because pages use
+  inline scripts and styles.
+* **Behind Render:** the visitor's real IP and https are read from the proxy (set automatically when `RENDER` is
+  present, or with `TRUST_PROXY=1`), so rate limits and the audit log see the visitor.
+* The Q&A moderator action now needs a CSRF token; "back" redirects only ever go to this site.
+* Local development: debug mode and listening on all addresses are off unless `FLASK_DEBUG=1` / `HOST=0.0.0.0`.
+* Set `SECRET_KEY` in the environment; the app warns at start-up if it is missing.
+* Tests: `tests/test_security.py`. The test suite never contacts a real mail server or web service.

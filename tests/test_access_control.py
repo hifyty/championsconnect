@@ -32,6 +32,16 @@ import app as m  # noqa: E402
 m.app.config.update(TESTING=True, WTF_CSRF_ENABLED=False)
 m.limiter.enabled = False
 
+
+def _no_network(*args, **kwargs):
+    raise OSError('network access is disabled while the tests run')
+
+
+# The tests must never contact a real mail server or web service. A test that needs to see an email or an API call
+# swaps in its own fake (see EmailTestCase) and puts this block back afterwards.
+m.smtplib.SMTP = _no_network
+m.urllib.request.urlopen = _no_network
+
 SUPER = {'super_admin', 'admin'}                       # 'admin' = legacy name
 FIN   = SUPER | {'finance_admin', 'finance'}
 COMMS = SUPER | {'events_admin'}                       # mass email + SMS: events admin, NOT finance

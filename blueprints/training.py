@@ -167,7 +167,7 @@ def _can_download(material, member_id):
 
 
 def _back(default_endpoint, **kw):
-    return redirect(request.referrer or url_for(default_endpoint, **kw))
+    return redirect(_app().safe_back(url_for(default_endpoint, **kw)))
 
 
 # ───────────────────────── members ─────────────────────────
