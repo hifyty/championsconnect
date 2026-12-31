@@ -1,0 +1,29 @@
+{# Bottom dock for pages that don't use the main app layout (Contact, Ministries, Events, News, ...).
+   Shown only to signed-in members, on phones, so they never get stranded outside the app. #}
+{% if session.get('user_id') %}
+<style>
+  .bottom-nav { display: none; position: fixed; bottom: 0; left: 0; right: 0; z-index: 200;
+    background: #1a2744; border-top: 1px solid rgba(201,168,76,.25); padding-bottom: env(safe-area-inset-bottom); }
+  .bottom-nav-inner { display: flex; justify-content: space-around; align-items: stretch; }
+  .bottom-nav-item { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 10px 4px 8px; color: rgba(255,255,255,.55); font-size: 0.6rem; font-weight: 700; letter-spacing: .5px;
+    text-transform: uppercase; text-decoration: none; gap: 4px; font-family: 'Inter', sans-serif; }
+  .bottom-nav-item .bn-icon { font-size: 1.3rem; line-height: 1; }
+  .bottom-nav-item:hover { color: #c9a84c; }
+  @media (max-width: 768px) {
+    .bottom-nav { display: block; }
+    body { padding-bottom: 84px !important; }
+    .chat-launcher { bottom: 92px !important; }
+    .chat-panel { bottom: 158px !important; }
+  }
+</style>
+<nav class="bottom-nav" aria-label="Main navigation">
+  <div class="bottom-nav-inner">
+    <a href="{{ url_for('dashboard') }}" class="bottom-nav-item"><span class="bn-icon">🏠</span><span>Home</span></a>
+    <a href="{{ url_for('fellowship_index') }}" class="bottom-nav-item"><span class="bn-icon">⛪</span><span>Fellowship</span></a>
+    <a href="{{ url_for('events') }}" class="bottom-nav-item"><span class="bn-icon">📅</span><span>Events</span></a>
+    <a href="{{ url_for('news') }}" class="bottom-nav-item"><span class="bn-icon">📰</span><span>News</span></a>
+    <a href="{{ url_for('member_portal') }}" class="bottom-nav-item"><span class="bn-icon">🙋</span><span>Me</span></a>
+  </div>
+</nav>
+{% endif %}

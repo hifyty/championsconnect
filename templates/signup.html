@@ -190,5 +190,19 @@ if ('serviceWorker' in navigator) {
   });
 }
 </script>
+<script>
+  (function () {
+    var form = document.getElementById('signupForm');
+    var btn = form.querySelector('.btn-submit');
+    var label = btn.textContent;
+    form.addEventListener('submit', function (e) {
+      if (btn.disabled) { e.preventDefault(); return; }       // ignore a second tap
+      btn.disabled = true;
+      btn.textContent = 'Creating your account…';
+    });
+    // If the browser restores this page from its cache (Back button), make the button usable again.
+    window.addEventListener('pageshow', function () { btn.disabled = false; btn.textContent = label; });
+  })();
+</script>
 </body>
 </html>

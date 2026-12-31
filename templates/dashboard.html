@@ -219,6 +219,36 @@
 </div>
 {% endif %}
 
+{% if daily_verse %}
+<div class="card mb-2" id="home-verse" style="border-left:4px solid var(--gold);">
+  <div class="card-body">
+    <div style="font-size:0.72rem;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:var(--gold);margin-bottom:8px;">✝ Verse of the Day</div>
+    <div style="font-style:italic;color:var(--slate);line-height:1.7;">"{{ daily_verse.verse_text }}"</div>
+    <div style="font-size:0.8rem;font-weight:600;color:var(--navy);margin-top:8px;">— {{ daily_verse.reference }}</div>
+  </div>
+</div>
+{% endif %}
+
+{% if upcoming_events %}
+<div class="card mb-2" id="home-next-up">
+  <div class="card-header">
+    <div class="card-title">📅 Coming up</div>
+    <a href="{{ url_for('events') }}" class="btn btn-sm btn-outline">All events</a>
+  </div>
+  <div class="card-body" style="padding:0;">
+    {% for ev in upcoming_events %}
+    <a href="{{ url_for('event_detail', event_id=ev.id) }}" style="display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px 20px;{% if not loop.last %}border-bottom:1px solid #f1f1f1;{% endif %}text-decoration:none;color:inherit;">
+      <div>
+        <div style="font-weight:700;color:var(--navy);">{{ ev.title }}</div>
+        <div style="color:var(--slate);font-size:0.82rem;">{{ ev.event_date|pretty_date }}{% if ev.start_time %} · {{ ev.start_time }}{% endif %}{% if ev.location %} · {{ ev.location }}{% endif %}</div>
+      </div>
+      <span style="color:var(--slate);">›</span>
+    </a>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
 <!-- My stats -->
 <div class="stats-grid">
   <div class="stat-card blue">
@@ -226,20 +256,6 @@
     <div>
       <div class="stat-value">{{ my_duties|length }}</div>
       <div class="stat-label">My Upcoming Duties</div>
-    </div>
-  </div>
-  <div class="stat-card green">
-    <div class="stat-icon">💰</div>
-    <div>
-      <div class="stat-value">${{ "%.0f"|format(this_year_given) }}</div>
-      <div class="stat-label">My Giving This Year</div>
-    </div>
-  </div>
-  <div class="stat-card">
-    <div class="stat-icon">💰</div>
-    <div>
-      <div class="stat-value">${{ "%.0f"|format(my_total_given) }}</div>
-      <div class="stat-label">My Total Contributions</div>
     </div>
   </div>
   <div class="stat-card purple">
@@ -251,10 +267,8 @@
   </div>
 </div>
 
-<div class="grid-2">
-
-  <!-- MY UPCOMING DUTIES -->
-  <div class="card">
+<!-- MY UPCOMING DUTIES -->
+  <div class="card mb-2">
     <div class="card-header">
       <div class="card-title">📋 My Upcoming Duties</div>
       {% if is_choir_viewer() %}<a href="{{ url_for('roster') }}" class="btn btn-sm btn-outline">Full Roster</a>{% endif %}
@@ -279,36 +293,6 @@
     </div>
   </div>
 
-  <!-- MY RECENT DONATIONS -->
-  <div class="card">
-    <div class="card-header">
-      <div class="card-title">💰 My Recent Giving</div>
-      <a href="{{ url_for('finance') }}" class="btn btn-sm btn-outline">Full History</a>
-    </div>
-    <div class="card-body" style="padding:0;">
-      {% if my_donations %}
-      <table>
-        <thead><tr><th>Date</th><th>Category</th><th>Amount</th></tr></thead>
-        <tbody>
-          {% for d in my_donations %}
-          <tr>
-            <td class="fs-sm">{{ d.donation_date }}</td>
-            <td class="fs-sm">
-              <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:{{ d.color or '#ccc' }};margin-right:5px;"></span>
-              {{ d.category_name or 'General' }}
-            </td>
-            <td class="fw-bold text-success">${{ "%.2f"|format(d.amount) }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      {% else %}
-      <div class="empty-state"><div class="icon">💰</div><p>No donations recorded yet</p></div>
-      {% endif %}
-    </div>
-  </div>
-
-</div>
 
 {% if my_fellowship %}
 <div class="card mt-2" style="border-left:4px solid var(--gold);">
@@ -337,15 +321,34 @@
 </div>
 {% endif %}
 
-{% if daily_verse %}
-<div class="card mt-2" style="border-left:4px solid var(--gold);">
-  <div class="card-body">
-    <div style="font-size:0.72rem;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:var(--gold);margin-bottom:8px;">✝ Verse of the Day</div>
-    <div style="font-style:italic;color:var(--slate);line-height:1.7;">"{{ daily_verse.verse_text }}"</div>
-    <div style="font-size:0.8rem;font-weight:600;color:var(--navy);margin-top:8px;">— {{ daily_verse.reference }}</div>
+<!-- MY GIVING (kept low on the page on purpose) -->
+<div class="card mt-2" id="home-giving">
+    <div class="card-header">
+      <div><div class="card-title">💰 My Giving</div><div class="fs-sm text-slate" style="margin-top:2px;">This year: ${{ "%.0f"|format(this_year_given) }}</div></div>
+      <a href="{{ url_for('finance') }}" class="btn btn-sm btn-outline">Full History</a>
+    </div>
+    <div class="card-body" style="padding:0;">
+      {% if my_donations %}
+      <table>
+        <thead><tr><th>Date</th><th>Category</th><th>Amount</th></tr></thead>
+        <tbody>
+          {% for d in my_donations %}
+          <tr>
+            <td class="fs-sm">{{ d.donation_date }}</td>
+            <td class="fs-sm">
+              <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:{{ d.color or '#ccc' }};margin-right:5px;"></span>
+              {{ d.category_name or 'General' }}
+            </td>
+            <td class="fw-bold text-success">${{ "%.2f"|format(d.amount) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <div class="empty-state"><div class="icon">💰</div><p>No donations recorded yet</p></div>
+      {% endif %}
+    </div>
   </div>
-</div>
-{% endif %}
 
 {% endif %}
 {% endblock %}

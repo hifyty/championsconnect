@@ -287,3 +287,16 @@ place. The old "Main Service Time" text box in Church Settings is now only a
 fallback, shown if the schedule is empty. The first time the table is created
 it is filled once with the schedule that was previously published; after that
 it is never re-seeded. The code lives in `blueprints/schedule.py`.
+
+## Sending email (Brevo)
+
+All email (password resets, "new member" notices, Mass Email, receipts, duty
+reminders) goes through one place, `deliver_email()` in `app.py`:
+
+* If `BREVO_API_KEY` is set, mail is sent over HTTPS through Brevo's API. This
+  works on every hosting plan. **Render's free plan blocks SMTP ports 25, 465
+  and 587**, so on that plan use the API key (or set the SMTP port to 2525).
+* Otherwise it uses the SMTP details saved in Email Settings.
+* Either way no connection waits longer than 10 seconds, and the "new member"
+  email after signup is sent in the background so a slow mail server can never
+  leave a new member on a blank page.

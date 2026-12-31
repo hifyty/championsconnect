@@ -4,7 +4,7 @@ Built with Flask + SQLite
 """
 
 from flask import Flask, render_template, request, redirect, url_for, flash, session, jsonify, g, make_response
-import sqlite3, os, hashlib, secrets, smtplib, re, threading
+import sqlite3, os, hashlib, secrets, smtplib, re, threading, json, urllib.request, urllib.error
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from datetime import datetime, date, timedelta, timezone
@@ -283,27 +283,92 @@ def mail_from_address(settings):
     return (os.environ.get('MAIL_FROM_ADDRESS') or '').strip() or settings['smtp_user']
 
 
-def send_notification_email(to_emails, subject, html_body):
-    """Send email via configured SMTP. Silently skips if SMTP not configured."""
-    try:
-        import smtplib
-        from email.mime.multipart import MIMEMultipart
-        from email.mime.text import MIMEText
-        settings = _fetch_one_standalone("SELECT * FROM email_settings LIMIT 1")
-        if not settings or not settings['smtp_user'] or not settings['smtp_password']:
-            return False  # SMTP not configured — skip silently
-        for to_email in (to_emails if isinstance(to_emails, list) else [to_emails]):
-            msg = MIMEMultipart('alternative')
-            msg['Subject'] = subject
-            msg['From']    = f"{settings['sender_name']} <{mail_from_address(settings)}>"
-            msg['To']      = to_email
-            msg.attach(MIMEText(html_body, 'html'))
-            srv = smtplib.SMTP(settings['smtp_host'], settings['smtp_port'])
-            srv.ehlo(); srv.starttls(); srv.ehlo()
-            srv.login(settings['smtp_user'], settings['smtp_password'])
-            srv.sendmail(mail_from_address(settings), to_email, msg.as_string())
-            srv.quit()
+SMTP_TIMEOUT = 10   # seconds. A slow or blocked mail server must never hang a page.
+
+
+def _brevo_api_key():
+    return (os.environ.get('BREVO_API_KEY') or '').strip()
+
+
+def email_is_configured(settings):
+    """True if we can send mail: Brevo's web API key is set (BREVO_API_KEY), or
+    SMTP login details are saved in Email Settings."""
+    if _brevo_api_key():
         return True
+    return bool(settings and settings['smtp_user'] and settings['smtp_password'])
+
+
+def _sender_name(settings):
+    try:
+        return settings['sender_name'] or 'Champions Connect'
+    except (KeyError, IndexError, TypeError):
+        return 'Champions Connect'
+
+
+def _brevo_send(settings, to_email, subject, html_body, text_body=None):
+    """Send ONE message through Brevo's web API (HTTPS, port 443). Unlike SMTP this
+    is NOT blocked on Render's free plan. Needs BREVO_API_KEY and MAIL_FROM_ADDRESS
+    (a sender verified in Brevo). Raises RuntimeError on failure."""
+    sender_email = (os.environ.get('MAIL_FROM_ADDRESS') or '').strip()
+    if not sender_email:
+        raise RuntimeError('MAIL_FROM_ADDRESS must be set to a sender verified in Brevo when BREVO_API_KEY is used')
+    payload = {'sender': {'name': _sender_name(settings), 'email': sender_email},
+               'to': [{'email': to_email}], 'subject': subject, 'htmlContent': html_body}
+    if text_body:
+        payload['textContent'] = text_body
+    req = urllib.request.Request(
+        'https://api.brevo.com/v3/smtp/email', data=json.dumps(payload).encode('utf-8'), method='POST',
+        headers={'api-key': _brevo_api_key(), 'content-type': 'application/json', 'accept': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=SMTP_TIMEOUT) as resp:
+            resp.read()
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode('utf-8', 'ignore')[:300]
+        raise RuntimeError(f'Brevo API error {e.code}: {detail}')
+    except urllib.error.URLError as e:
+        raise RuntimeError(f'Could not reach Brevo: {e.reason}')
+
+
+def deliver_email(settings, to_email, subject, html_body, text_body=None):
+    """Send ONE message to ONE person. Uses Brevo's web API when BREVO_API_KEY is
+    set, otherwise SMTP (with a timeout). Raises on failure so callers can report it."""
+    if _brevo_api_key():
+        return _brevo_send(settings, to_email, subject, html_body, text_body)
+    msg = MIMEMultipart('alternative')
+    msg['Subject'] = subject
+    msg['From']    = f"{_sender_name(settings)} <{mail_from_address(settings)}>"
+    msg['To']      = to_email
+    if text_body:
+        msg.attach(MIMEText(text_body, 'plain'))
+    msg.attach(MIMEText(html_body, 'html'))
+    srv = smtplib.SMTP(settings['smtp_host'], settings['smtp_port'], timeout=SMTP_TIMEOUT)
+    try:
+        srv.ehlo(); srv.starttls(); srv.ehlo()
+        srv.login(settings['smtp_user'], settings['smtp_password'])
+        srv.sendmail(mail_from_address(settings), to_email, msg.as_string())
+    finally:
+        try:
+            srv.quit()
+        except Exception:
+            pass
+
+
+def send_notification_email(to_emails, subject, html_body):
+    """Email one or more people. Returns True only if every send succeeded; logs
+    and returns False if email isn't set up or something fails. Safe to call from
+    a background thread (it opens its own database connection)."""
+    try:
+        settings = _fetch_one_standalone("SELECT * FROM email_settings LIMIT 1")
+        if not email_is_configured(settings):
+            return False  # not configured: skip silently
+        ok = True
+        for to_email in (to_emails if isinstance(to_emails, list) else [to_emails]):
+            try:
+                deliver_email(settings, to_email, subject, html_body)
+            except Exception as e:
+                ok = False
+                print(f"[Email] Failed to send to {to_email}: {e}")
+        return ok
     except Exception as e:
         print(f"[Email] Failed to send: {e}")
         return False
@@ -1632,7 +1697,11 @@ def signup():
                 {cs['org_name']} · {cs['org_city']}
               </div>
             </div>"""
-            send_notification_email(notify_emails, f"New member joined: {first} {last}", email_html)
+            # Send in the background: a slow mail server must never keep a new member waiting
+            # on a blank page (the account is already saved at this point).
+            threading.Thread(target=send_notification_email,
+                             args=(notify_emails, f"New member joined: {first} {last}", email_html),
+                             daemon=True).start()
 
         audit('USER_SIGNUP', 'user', new_user['id'], f'{first} {last}', f'Fellowship: {fellowship or "none"}')
         flash(f'Welcome to Champions Connect, {first}! ✅ Log in below.', 'success')
@@ -1745,6 +1814,11 @@ def dashboard():
         from blueprints.service import upcoming_parts
         my_service_parts = upcoming_parts(my_member['id']) if my_member else []
 
+        # What's coming up (shown near the top of Home)
+        upcoming_events = query_db(
+            "SELECT * FROM events WHERE event_date>=? ORDER BY event_date, start_time LIMIT 3",
+            [date.today().isoformat()])
+
         # First-login welcome flag
         # sqlite3.Row has no .get() -- calling it here crashed every member's
         # dashboard load (AttributeError). Use dict() so a missing/None value
@@ -1763,7 +1837,7 @@ def dashboard():
             pinned_news=pinned_news, daily_verse=daily_verse,
             my_fellowship=my_fellowship,
         pending_fellowship_req=pending_fellowship_req, is_choir=is_choir,
-            my_service_parts=my_service_parts,
+            my_service_parts=my_service_parts, upcoming_events=upcoming_events,
             total_donations=0, upcoming_duties=[], recent_donations=[], member_breakdown=[])
 
 
@@ -1987,11 +2061,11 @@ def send_blast():
 
     settings = query_db("SELECT * FROM email_settings LIMIT 1", one=True)
 
-    if not settings or not settings['smtp_user'] or not settings['smtp_password']:
+    if not email_is_configured(settings):
         execute_db("INSERT INTO email_blasts (subject,body,recipient_count,sent_by,status,error_msg) VALUES (?,?,?,?,?,?)", (
             subject, body, len(recipients), session.get('user_id'), 'simulated',
-            'SMTP not configured. Email logged but not sent. Configure SMTP in Email Settings.'))
-        flash(f'⚠️ SMTP not configured. Email logged for {len(recipients)} recipient(s). Go to Email Settings to enable real sending.','warning')
+            'Email sending is not set up. Email logged but not sent.'))
+        flash(f'⚠️ Email sending is not set up. Email logged for {len(recipients)} recipient(s). A super admin needs to finish Email Settings.','warning')
         return redirect(url_for('email_blast'))
 
     # Build branded HTML email
@@ -2011,22 +2085,12 @@ def send_blast():
 
     sent_count = 0; error_msg = None; status = 'sent'
     try:
-        server = smtplib.SMTP(settings['smtp_host'], settings['smtp_port'])
-        server.starttls()
-        server.login(settings['smtp_user'], settings['smtp_password'])
         for r in recipients:
             try:
-                msg = MIMEMultipart('alternative')
-                msg['Subject'] = subject
-                msg['From']    = f"{settings['sender_name']} <{mail_from_address(settings)}>"
-                msg['To']      = r['email']
-                msg.attach(MIMEText(body,'plain'))
-                msg.attach(MIMEText(full_html,'html'))
-                server.sendmail(mail_from_address(settings), r['email'], msg.as_string())
+                deliver_email(settings, r['email'], subject, full_html, text_body=body)
                 sent_count += 1
             except Exception as e:
                 error_msg = str(e)
-        server.quit()
         flash(f'✅ Email sent to {sent_count} of {len(recipients)} recipients!','success')
     except Exception as e:
         status = 'failed'; error_msg = str(e)
@@ -3081,7 +3145,7 @@ def send_reminder_now():
     # Send email reminder
     if remind_type in ('email', 'both') and duty['email']:
         settings = query_db("SELECT * FROM email_settings LIMIT 1", one=True)
-        if settings and settings['smtp_user'] and settings['smtp_password']:
+        if email_is_configured(settings):
             try:
                 import smtplib
                 from email.mime.multipart import MIMEMultipart
@@ -3104,17 +3168,9 @@ def send_reminder_now():
                 <div style="background:#f0ece0;padding:14px;font-size:11px;color:#64748b;text-align:center;">
                     Champions Connect · Champions Connect Edmonton
                 </div></body></html>"""
-                msg = MIMEMultipart('alternative')
-                msg['Subject'] = f"Duty Reminder: {duty['duty_type']} on {duty['scheduled_date']}"
-                msg['From'] = f"{settings['sender_name']} <{mail_from_address(settings)}>"
-                msg['To'] = duty['email']
-                msg.attach(MIMEText(f"Hi {duty['first_name']}, reminder: you are on {duty['duty_type']} on {duty['scheduled_date']}.", 'plain'))
-                msg.attach(MIMEText(html, 'html'))
-                server = smtplib.SMTP(settings['smtp_host'], settings['smtp_port'])
-                server.starttls()
-                server.login(settings['smtp_user'], settings['smtp_password'])
-                server.sendmail(mail_from_address(settings), duty['email'], msg.as_string())
-                server.quit()
+                deliver_email(settings, duty['email'],
+                              f"Duty Reminder: {duty['duty_type']} on {duty['scheduled_date']}", html,
+                              text_body=f"Hi {duty['first_name']}, reminder: you are on {duty['duty_type']} on {duty['scheduled_date']}.")
                 sent_methods.append('email')
             except Exception as e:
                 flash(f'Email error: {e}', 'danger')
@@ -3904,8 +3960,8 @@ def send_all_receipts():
     """Send annual donation receipts to all members with donations that year"""
     year = request.form.get('year', datetime.now().year)
     settings = query_db("SELECT * FROM email_settings LIMIT 1", one=True)
-    if not settings or not settings['smtp_user'] or not settings['smtp_password']:
-        flash('Configure SMTP email settings first.', 'danger')
+    if not email_is_configured(settings):
+        flash('Email sending is not set up yet — ask a super admin to finish Email Settings.', 'danger')
         return redirect(url_for('finance'))
 
     members_with_donations = query_db("""
@@ -3942,16 +3998,8 @@ def send_all_receipts():
             Champions Connect · Champions Connect Edmonton
         </div></body></html>"""
         try:
-            import smtplib
-            msg = MIMEMultipart('alternative')
-            msg['Subject'] = f"Your {year} Donation Receipt — Champions Connect"
-            msg['From']    = f"{settings['sender_name']} <{mail_from_address(settings)}>"
-            msg['To']      = m['email']
-            msg.attach(MIMEText(f"Hi {m['first_name']}, your {year} total giving was ${total:.2f}. Please see the attached HTML receipt.", 'plain'))
-            msg.attach(MIMEText(html, 'html'))
-            srv = smtplib.SMTP(settings['smtp_host'], settings['smtp_port'])
-            srv.starttls(); srv.login(settings['smtp_user'], settings['smtp_password'])
-            srv.sendmail(mail_from_address(settings), m['email'], msg.as_string()); srv.quit()
+            deliver_email(settings, m['email'], f"Your {year} Donation Receipt — Champions Connect", html,
+                          text_body=f"Hi {m['first_name']}, your {year} total giving was ${total:.2f}. Please see the attached HTML receipt.")
             sent += 1
         except Exception:
             failed += 1
