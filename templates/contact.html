@@ -225,6 +225,7 @@
     </div>
 
     <div class="body">
+      {% include '_countdown.html' %}
       {% set watch_url = settings.youtube_url or settings.facebook_url %}
       {% if settings.phone or settings.admin_email or settings.org_address or watch_url %}
       <div class="quick">

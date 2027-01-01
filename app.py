@@ -273,6 +273,8 @@ from blueprints.departments import departments_bp  # Departments (serving teams)
 app.register_blueprint(departments_bp)
 from blueprints.categories import categories_bp  # Giving & expense categories
 app.register_blueprint(categories_bp)
+from blueprints.countdown import countdown_bp  # "Next up" countdown card
+app.register_blueprint(countdown_bp)
 csrf.exempt(app.view_functions['giving.give_webhook'])  # Stripe server-to-server call, no session/form
 
 # Salted, slow password hashing (see passwords.py). Older unsalted SHA-256 passwords still work and are
@@ -1208,6 +1210,30 @@ def init_db():
             db.commit()
         except Exception:
             pass                                              # already there
+
+    # "Next up" countdown: which schedule rows count, which weeks of the month they fall on, and which event is featured.
+    try:
+        _exec(db, "ALTER TABLE service_schedule ADD COLUMN countdown INTEGER DEFAULT 0")
+        _exec(db, "UPDATE service_schedule SET countdown=1 WHERE day='Sunday' AND name LIKE ?", ('%Worship%',))   # the first time only
+        db.commit()
+    except Exception:
+        pass
+    try:
+        _exec(db, "ALTER TABLE service_schedule ADD COLUMN weeks TEXT")
+        db.commit()
+    except Exception:
+        pass
+    for _when, _weeks in (('Last Friday of each month', 'L'), ('2nd, 3rd & 4th Sunday of each month', '2,3,4')):
+        try:                                       # turn the starter rows' wording into structure, unless someone already set it
+            _exec(db, "UPDATE service_schedule SET weeks=? WHERE weeks IS NULL AND when_text=?", (_weeks, _when))
+            db.commit()
+        except Exception:
+            pass
+    try:
+        _exec(db, "ALTER TABLE events ADD COLUMN show_countdown INTEGER DEFAULT 0")
+        db.commit()
+    except Exception:
+        pass
 
     # Remember who has already been emailed about their part in a published order of service. The first time the column
     # is added, everyone on a plan that is ALREADY published counts as told, so turning this on never mass-emails old plans.
@@ -2942,9 +2968,10 @@ def add_event():
             return redirect(url_for('events'))
         flyer_filename = f"event_{uuid.uuid4().hex[:12]}.{ext}"
     event_id = execute_db_get_id(
-        "INSERT INTO events (title,event_date,start_time,end_time,location,description,event_type,flyer_filename,created_by) VALUES (?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO events (title,event_date,start_time,end_time,location,description,event_type,flyer_filename,show_countdown,created_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
         [title, event_date, request.form.get('start_time'), request.form.get('end_time'), request.form.get('location'),
-         request.form.get('description'), request.form.get('event_type'), flyer_filename, session.get('user_id')])
+         request.form.get('description'), request.form.get('event_type'), flyer_filename,
+         1 if request.form.get('show_countdown') else 0, session.get('user_id')])
     if flyer_data:
         ext = flyer_filename.rsplit('.', 1)[1]
         execute_db("INSERT INTO event_flyers (event_id, content_type, size_bytes, data, uploaded_on) VALUES (?,?,?,?,?)",
@@ -2962,6 +2989,19 @@ def delete_event(event_id):
     if ev:
         audit('EVENT_DELETED', 'event', event_id, ev['title'])
     flash('Event deleted.','info'); return redirect(url_for('events'))
+
+@app.route('/events/<int:event_id>/countdown', methods=['POST'])
+@events_required
+def toggle_event_countdown(event_id):
+    """Feature (or stop featuring) an event in the 'Next up' countdown on Home, Contact and Events."""
+    ev = query_db("SELECT title, show_countdown FROM events WHERE id=?", [event_id], one=True)
+    if ev:
+        now = 0 if ev['show_countdown'] else 1
+        execute_db("UPDATE events SET show_countdown=? WHERE id=?", [now, event_id])
+        audit('EVENT_COUNTDOWN', 'event', event_id, ev['title'], 'featured' if now else 'not featured')
+        flash(f"“{ev['title']}” {'now has a countdown on Home.' if now else 'no longer has a countdown.'}", 'success')
+    return redirect(url_for('events'))
+
 
 @app.route('/events/<int:event_id>/flyer')
 def event_flyer(event_id):

@@ -438,3 +438,17 @@ republishing sends nothing new. **Email team again** on a published plan re-send
 change). Drafts never email anyone; plans dated in the past are ignored; people with no email address are counted and
 left for later; if email isn't set up, publishing still works and nobody is marked as told. Plans already published when this
 feature was added are treated as already told, so the upgrade never mass-emails old plans.
+
+## "Next up" countdown
+
+A live card showing the **next service** (ticking days / hours / minutes / seconds, or "Live now" during the service) and
+one **featured event** with its flyer, on **Home**, the public **Contact** page and the **Events** page.
+
+* **Service Schedule** (events admins): tick *Include in the "Next up" countdown* on the rows that count (for example Sunday
+  Worship Service; it is already ticked for a worship service on Sundays) and, for monthly ones, which weeks of the month they
+  fall on (1st, 2nd, 3rd, 4th, Last). The starter "Last Friday Vigil" and "Zoe ... 2nd, 3rd & 4th Sunday" rows were set up for you.
+* **Events** (events admins): tick *Show a live countdown* when adding an event, or use the ⏳ Countdown button on an existing
+  one. The nearest upcoming featured event is shown.
+* Times come from the **time-zone database** (America/Edmonton), so the card follows the law: **Alberta moved to permanent
+  daylight time ("Alberta Time", UTC-6 all year) in 2026.** No daylight-saving rules are hard-coded; keep `tzdata` in
+  `requirements.txt` up to date. If no time-zone data is found at all, the app falls back to UTC-6.

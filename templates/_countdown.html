@@ -1,0 +1,93 @@
+{# The live "Next up" card: the next service and one featured event. Self-contained so it works on any page. #}
+{% set cd = countdown() %}
+{% if cd %}
+<style>
+  .cdx { font-family:'Inter',sans-serif; margin:0 0 18px; display:grid; gap:12px; }
+  .cdx-card { background:linear-gradient(135deg,#1a2744 0%,#26365f 100%); color:#fff; border-radius:16px; padding:18px 20px; display:flex; gap:18px; align-items:center; flex-wrap:wrap; box-shadow:0 6px 18px rgba(26,39,68,.18); }
+  .cdx-flyer { width:84px; height:84px; border-radius:12px; object-fit:cover; background:#0f172a; flex-shrink:0; border:2px solid rgba(201,168,76,.6); }
+  .cdx-main { flex:1; min-width:190px; }
+  .cdx-kicker { font-size:.7rem; font-weight:700; letter-spacing:1.4px; text-transform:uppercase; color:#c9a84c; }
+  .cdx-title { font-family:'Playfair Display',serif; font-size:1.25rem; font-weight:700; line-height:1.25; margin:2px 0; }
+  .cdx-when { font-size:.85rem; color:rgba(255,255,255,.78); }
+  .cdx-timer { display:flex; gap:8px; }
+  .cdx-unit { background:rgba(255,255,255,.1); border-radius:10px; min-width:54px; text-align:center; padding:7px 4px; }
+  .cdx-unit b { display:block; font-size:1.4rem; line-height:1.1; color:#c9a84c; font-variant-numeric:tabular-nums; }
+  .cdx-unit span { font-size:.62rem; text-transform:uppercase; letter-spacing:.8px; color:rgba(255,255,255,.7); }
+  .cdx-live { background:#dc2626; color:#fff; font-weight:800; font-size:.78rem; letter-spacing:.6px; padding:5px 12px; border-radius:999px; display:inline-block; }
+  .cdx-chips { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  .cdx-chip { background:rgba(255,255,255,.12); border-radius:999px; font-size:.7rem; padding:2px 9px; }
+  .cdx-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .cdx-btn { background:#c9a84c; color:#1a2744 !important; font-weight:700; font-size:.78rem; padding:6px 14px; border-radius:8px; text-decoration:none; }
+  .cdx-btn.alt { background:rgba(255,255,255,.14); color:#fff !important; }
+  @media (max-width:560px) { .cdx-timer { width:100%; justify-content:space-between; } .cdx-unit { flex:1; min-width:0; } }
+</style>
+<section class="cdx" aria-label="Coming up">
+  {% if cd.service %}{% set s = cd.service %}
+  <div class="cdx-card">
+    <div class="cdx-main">
+      <div class="cdx-kicker">{% if s.ongoing %}Happening now{% else %}Next service{% endif %}</div>
+      <div class="cdx-title">{{ s.name }}</div>
+      <div class="cdx-when"><time datetime="{{ s.start_iso }}">{{ s.label }}</time> · Edmonton time</div>
+      <div class="cdx-chips">
+        {% if s.in_person %}<span class="cdx-chip">In person</span>{% endif %}{% if s.zoom %}<span class="cdx-chip">Zoom</span>{% endif %}{% if s.streamed %}<span class="cdx-chip">Streamed live</span>{% endif %}
+      </div>
+      {% if s.join_link or s.plan_link or not s.ongoing %}
+      <div class="cdx-actions">
+        {% if s.join_link %}<a class="cdx-btn" href="{{ s.join_link }}" target="_blank" rel="noopener">{% if s.ongoing %}Join now{% else %}Join link{% endif %}</a>{% endif %}
+        {% if s.plan_link %}<a class="cdx-btn alt" href="{{ s.plan_link }}">Order of service</a>{% endif %}
+        <a class="cdx-btn alt" href="{{ url_for('contact_page') }}">Times &amp; directions</a>
+      </div>
+      {% endif %}
+    </div>
+    {% if s.ongoing %}<div><span class="cdx-live">🔴 LIVE NOW</span></div>
+    {% else %}
+    <div class="cdx-timer" data-cd-target="{{ s.start_iso }}" aria-hidden="true">
+      <div class="cdx-unit"><b data-u="d">–</b><span>days</span></div><div class="cdx-unit"><b data-u="h">–</b><span>hrs</span></div>
+      <div class="cdx-unit"><b data-u="m">–</b><span>min</span></div><div class="cdx-unit"><b data-u="s">–</b><span>sec</span></div>
+    </div>{% endif %}
+  </div>
+  {% endif %}
+  {% if cd.event %}{% set e = cd.event %}
+  <div class="cdx-card" style="background:linear-gradient(135deg,#3b2a0f 0%,#1a2744 100%);">
+    {% if e.flyer_is_image %}<img class="cdx-flyer" src="{{ url_for('event_flyer', event_id=e.id) }}" alt="" loading="lazy">{% endif %}
+    <div class="cdx-main">
+      <div class="cdx-kicker">Coming up</div>
+      <div class="cdx-title">{{ e.title }}</div>
+      <div class="cdx-when"><time datetime="{{ e.start_iso }}">{{ e.label }}</time>{% if e.location %} · {{ e.location }}{% endif %}</div>
+      {% if session.get('user_id') %}<div class="cdx-actions"><a class="cdx-btn alt" href="{{ url_for('event_detail', event_id=e.id) }}">Details{% if e.flyer_is_image %} &amp; flyer{% endif %}</a></div>{% endif %}
+    </div>
+    {% if e.started %}<div><span class="cdx-live" style="background:#16a34a;">Today</span></div>
+    {% else %}
+    <div class="cdx-timer" data-cd-target="{{ e.start_iso }}" aria-hidden="true">
+      <div class="cdx-unit"><b data-u="d">–</b><span>days</span></div><div class="cdx-unit"><b data-u="h">–</b><span>hrs</span></div>
+      <div class="cdx-unit"><b data-u="m">–</b><span>min</span></div><div class="cdx-unit"><b data-u="s">–</b><span>sec</span></div>
+    </div>{% endif %}
+  </div>
+  {% endif %}
+</section>
+<script>
+(function () {
+  var timers = document.querySelectorAll('[data-cd-target]');
+  if (!timers.length) { return; }
+  var reloaded = false;
+  function tick() {
+    var now = Date.now();
+    timers.forEach(function (t) {
+      var ms = Date.parse(t.getAttribute('data-cd-target')) - now;
+      if (isNaN(ms)) { return; }
+      if (ms <= 0) {
+        t.innerHTML = '<span class="cdx-live" style="background:#16a34a;">Starting now 🙌</span>';
+        if (!reloaded) { reloaded = true; setTimeout(function () { location.reload(); }, 60000); }
+        return;
+      }
+      var s = Math.floor(ms / 1000), d = Math.floor(s / 86400); s -= d * 86400;
+      var h = Math.floor(s / 3600); s -= h * 3600; var m = Math.floor(s / 60); s -= m * 60;
+      [['d', d], ['h', h], ['m', m], ['s', s]].forEach(function (p) {
+        var el = t.querySelector('[data-u="' + p[0] + '"]'); if (el) { el.textContent = p[1]; }
+      });
+    });
+  }
+  tick(); setInterval(tick, 1000);
+})();
+</script>
+{% endif %}

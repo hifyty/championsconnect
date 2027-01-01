@@ -64,6 +64,7 @@
                     data-name="{{ r.name }}" data-day="{{ r.day }}" data-start="{{ r.start_time or '' }}" data-end="{{ r.end_time or '' }}"
                     data-when="{{ r.when_text or '' }}" data-details="{{ r.details or '' }}" data-link="{{ r.join_link or '' }}"
                     data-inperson="{{ r.in_person }}" data-zoom="{{ r.zoom }}" data-streamed="{{ r.streamed }}" data-active="{{ r.is_active }}"
+                    data-weeks="{{ r.weeks or '' }}" data-countdown="{{ r.countdown or 0 }}"
                     onclick="openSchedModal(this)">Edit</button>
             <form method="POST" action="{{ url_for('schedule.toggle', row_id=r.id) }}" style="display:inline;">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -106,7 +107,16 @@
           <div class="form-group"><label>Ends</label><input type="time" name="end_time"></div>
         </div>
         <div class="form-group">
-          <label>Which weeks? (optional)</label>
+          <label>Repeats on these weeks of the month <small style="color:var(--slate);font-weight:400;">(leave all unticked for every week)</small></label>
+          <div class="checks">
+            {% for code, label in week_choices %}<label><input type="checkbox" name="weeks" value="{{ code }}"> {{ label }}</label>{% endfor %}
+          </div>
+        </div>
+        <div class="form-group">
+          <div class="checks"><label><input type="checkbox" name="countdown"> ⏳ Include in the “Next up” countdown (needs a start time)</label></div>
+        </div>
+        <div class="form-group">
+          <label>How it is written on the Contact page (optional)</label>
           <input type="text" name="when_text" placeholder="e.g. 2nd, 3rd &amp; 4th Sunday of each month">
         </div>
         <div class="form-group">
@@ -152,11 +162,14 @@
       e['when_text'].value = d.when; e['details'].value = d.details; e['join_link'].value = d.link;
       e['in_person'].checked = d.inperson === '1'; e['zoom'].checked = d.zoom === '1';
       e['streamed'].checked = d.streamed === '1'; e['is_active'].checked = d.active === '1';
+      e['countdown'].checked = d.countdown === '1';
+      var wk = (d.weeks || '').split(','); document.querySelectorAll('#schedForm input[name="weeks"]').forEach(function (c) { c.checked = wk.indexOf(c.value) !== -1; });
     } else {
       f.action = SCHED_ADD_URL;
       document.getElementById('schedTitle').textContent = 'Add to schedule';
       f.reset();
       e['is_active'].checked = true;
+      document.querySelectorAll('#schedForm input[name="weeks"]').forEach(function (c) { c.checked = false; });
     }
     openModal('schedModal');
   }

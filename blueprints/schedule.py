@@ -24,6 +24,8 @@ from urllib.parse import urlparse
 
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session
 
+from blueprints.countdown import WEEK_CHOICES
+
 schedule_bp = Blueprint('schedule', __name__)
 
 DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Every day']
@@ -137,6 +139,11 @@ def _form_values():
             return None, f'The {label} time isn’t valid.'
     if end and not start:
         return None, 'Add a start time too, or clear the end time.'
+    picked = request.form.getlist('weeks')
+    weeks = ','.join(code for code, _ in WEEK_CHOICES if code in picked) or None
+    countdown = 1 if request.form.get('countdown') else 0
+    if countdown and not start:
+        return None, 'Add a start time so the countdown knows when this begins.'
     link = _safe_link(request.form.get('join_link'))
     if link is False:
         return None, 'The join link must start with http:// or https://.'
@@ -144,7 +151,7 @@ def _form_values():
         'name': name, 'day': day, 'start_time': start, 'end_time': end,
         'when_text': request.form.get('when_text', '').strip() or None,
         'details': request.form.get('details', '').strip() or None,
-        'join_link': link,
+        'join_link': link, 'weeks': weeks, 'countdown': countdown,
         'in_person': 1 if request.form.get('in_person') else 0,
         'zoom': 1 if request.form.get('zoom') else 0,
         'streamed': 1 if request.form.get('streamed') else 0,
@@ -166,7 +173,7 @@ def index():
     # The previous free-text schedule, shown for reference so nothing from it is lost
     # when the list above was created (it is still editable under Church Settings).
     legacy = a.get_church_settings()['service_times']
-    return render_template('schedule.html', rows=rows, days=DAYS, legacy_text=(legacy or '').strip())
+    return render_template('schedule.html', rows=rows, days=DAYS, week_choices=WEEK_CHOICES, legacy_text=(legacy or '').strip())
 
 
 @schedule_bp.route('/schedule/add', methods=['POST'])
@@ -179,10 +186,10 @@ def add():
         return redirect(url_for('schedule.index'))
     new_id = a.execute_db_get_id(
         """INSERT INTO service_schedule
-           (name, day, start_time, end_time, when_text, details, join_link, in_person, zoom, streamed, is_active)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+           (name, day, start_time, end_time, when_text, details, join_link, in_person, zoom, streamed, is_active, weeks, countdown)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         [v['name'], v['day'], v['start_time'], v['end_time'], v['when_text'], v['details'],
-         v['join_link'], v['in_person'], v['zoom'], v['streamed'], v['is_active']])
+         v['join_link'], v['in_person'], v['zoom'], v['streamed'], v['is_active'], v['weeks'], v['countdown']])
     a.audit('SCHEDULE_ADDED', 'service_schedule', new_id, v['name'])
     flash('Added to the schedule.', 'success')
     return redirect(url_for('schedule.index'))
@@ -200,9 +207,9 @@ def edit(row_id):
         return redirect(url_for('schedule.index'))
     a.execute_db(
         """UPDATE service_schedule SET name=?, day=?, start_time=?, end_time=?, when_text=?, details=?,
-           join_link=?, in_person=?, zoom=?, streamed=?, is_active=? WHERE id=?""",
+           join_link=?, in_person=?, zoom=?, streamed=?, is_active=?, weeks=?, countdown=? WHERE id=?""",
         [v['name'], v['day'], v['start_time'], v['end_time'], v['when_text'], v['details'],
-         v['join_link'], v['in_person'], v['zoom'], v['streamed'], v['is_active'], row_id])
+         v['join_link'], v['in_person'], v['zoom'], v['streamed'], v['is_active'], v['weeks'], v['countdown'], row_id])
     a.audit('SCHEDULE_EDITED', 'service_schedule', row_id, v['name'])
     flash('Schedule updated.', 'success')
     return redirect(url_for('schedule.index'))

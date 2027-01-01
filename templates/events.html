@@ -8,6 +8,8 @@
 
 {% block content %}
 
+{% include '_countdown.html' %}
+
 <div class="tabs">
   <button class="tab-btn active" data-group="ev" data-tab="evUpcoming" onclick="switchTab('evUpcoming','ev')">📅 Upcoming ({{ upcoming|length }})</button>
   <button class="tab-btn" data-group="ev" data-tab="evPast" onclick="switchTab('evPast','ev')">🕐 Past Events</button>
@@ -81,6 +83,10 @@
           {% endif %}
           {% endif %}
           {% if is_events_admin() %}
+          <form method="POST" action="{{ url_for('toggle_event_countdown', event_id=ev.id) }}" style="display:inline;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-xs btn-outline" title="Show a live countdown to this event on Home">{% if ev.show_countdown %}⏳ Countdown on{% else %}⏳ Countdown{% endif %}</button>
+          </form>
           <form method="POST" action="{{ url_for('delete_event', event_id=ev.id) }}"
                 style="margin-left:auto;" onsubmit="return confirm('Delete this event?');">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -180,6 +186,11 @@
         <div class="form-group">
           <label>Description</label>
           <textarea name="description" rows="2" placeholder="Details about the event..."></textarea>
+        </div>
+
+        <div class="form-group">
+          <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:500;">
+            <input type="checkbox" name="show_countdown" style="width:auto;"> ⏳ Show a live countdown to this event on Home (for big programmes)</label>
         </div>
 
         <!-- FLYER UPLOAD -->
