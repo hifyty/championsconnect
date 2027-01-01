@@ -22,8 +22,11 @@ Like giving.py, this module imports helpers from app.py lazily (inside
 functions) to avoid a circular import at load time.
 """
 
+import re
+import threading
 from datetime import date, datetime
 from functools import wraps
+from html import escape
 
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session, g
 
@@ -125,6 +128,90 @@ def upcoming_parts(member_id, limit=6):
     return [dict(r) for r in rows][:limit]
 
 
+# ───────────────────────── emailing the people who are serving ─────────────────────────
+
+def _run_in_background(fn, *args):
+    """Mail servers can be slow; never make the person clicking Publish wait for them."""
+    threading.Thread(target=fn, args=args, daemon=True).start()
+
+
+def _send_all(messages):
+    a = _app()
+    for to, subject, html in messages:
+        try:
+            a.send_notification_email([to], subject, html)
+        except Exception as e:                       # one bad address must not stop the rest
+            print(f"[service email] could not send to {to}: {e}")
+
+
+def _build_email(plan, first_name, parts, link, org):
+    rows = ''.join(
+        f'<tr><td style="padding:6px 16px 6px 0;color:#64748b;white-space:nowrap;">{escape(p["item_time"] or "")}</td>'
+        f'<td style="padding:6px 0;font-weight:bold;">{escape(p["part"])}</td></tr>' for p in parts)
+    when = pretty_date(plan['service_date']) + (f" at {escape(plan['start_time'])}" if plan['start_time'] else '')
+    return f"""<html><body style="font-family:Georgia,serif;max-width:600px;margin:auto;color:#1a2744;">
+      <div style="background:#1a2744;padding:22px;text-align:center;"><h1 style="color:#c9a84c;margin:0;font-size:22px;">{escape(org)}</h1></div>
+      <div style="padding:26px;background:#fff;border:1px solid #f0ece0;">
+        <p>Dear {escape(first_name)},</p>
+        <p>You are serving in the <strong>{escape(plan['title'])}</strong> on <strong>{escape(when)}</strong>. Your part{'s' if len(parts) != 1 else ''}:</p>
+        <table style="margin:12px 0 18px;font-size:15px;">{rows}</table>
+        <p style="text-align:center;margin:22px 0;"><a href="{escape(link)}" style="background:#1a2744;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:bold;">See the full order of service</a></p>
+        <p style="font-size:13px;color:#64748b;">You are receiving this because you were assigned a part. God bless you for serving!</p>
+      </div></body></html>"""
+
+
+def notify_assignees(plan_id, resend=False):
+    """Email each person assigned to a part of a published plan who hasn't been told yet (or everyone, if resend).
+    Returns {'emailed': n, 'no_email': n, 'configured': bool}."""
+    a = _app()
+    result = {'emailed': 0, 'no_email': 0, 'configured': True}
+    plan = _get_plan(plan_id)
+    if not plan or plan['service_date'] < _today():
+        return result
+    if not a.email_is_configured(a.query_db("SELECT * FROM email_settings LIMIT 1", one=True)):
+        result['configured'] = False
+        return result
+    if resend:
+        a.execute_db("UPDATE service_assignments SET notified_on=NULL WHERE item_id IN (SELECT id FROM service_items WHERE plan_id=?)", [plan_id])
+    rows = a.query_db(
+        """SELECT sa.id AS sa_id, sa.member_id, m.first_name, m.email, i.title AS part, i.item_time
+           FROM service_assignments sa JOIN service_items i ON sa.item_id = i.id JOIN members m ON sa.member_id = m.id
+           WHERE i.plan_id=? AND sa.notified_on IS NULL ORDER BY sa.member_id, i.sort_order, i.id""", [plan_id])
+    people = {}
+    for r in rows:
+        people.setdefault(r['member_id'], []).append(dict(r))
+    link = a._reset_base_url() + url_for('service.view', plan_id=plan_id)
+    org = a.get_church_settings()['org_name'] or 'RCCG Champions Parish'
+    subject = re.sub(r'[\r\n]+', ' ', f"You're serving on {pretty_date(plan['service_date'])}: {plan['title']}")
+    messages, told = [], []
+    for parts in people.values():
+        if not (parts[0]['email'] or '').strip():
+            result['no_email'] += 1
+            continue
+        messages.append((parts[0]['email'].strip(), subject, _build_email(plan, parts[0]['first_name'], parts, link, org)))
+        told += [p['sa_id'] for p in parts]
+    for sa_id in told:
+        a.execute_db("UPDATE service_assignments SET notified_on=? WHERE id=?", [_today(), sa_id])
+    if messages:
+        _run_in_background(_send_all, messages)
+    result['emailed'] = len(messages)
+    return result
+
+
+def _describe(result, published_now=False):
+    lead = 'Published. ' if published_now else ''
+    if not result['configured']:
+        return lead + "Email isn't set up yet, so nobody was emailed. They can still see it when they sign in.", 'warning'
+    bits = []
+    if result['emailed']:
+        bits.append(f"Emailed {result['emailed']} {'person' if result['emailed'] == 1 else 'people'} their part.")
+    if result['no_email']:
+        bits.append(f"{result['no_email']} {'has' if result['no_email'] == 1 else 'have'} no email address on file.")
+    if not bits:
+        bits.append('Nobody new to email.' if published_now else '')
+    return (lead + ' '.join(bits)).strip(), 'success'
+
+
 @service_bp.app_context_processor
 def _inject_service():
     def has_service_access():
@@ -154,12 +241,14 @@ def _set_people(item_id, raw_ids):
             continue
         if v not in ids:
             ids.append(v)
+    already_told = {r['member_id']: r['notified_on'] for r in a.query_db(
+        "SELECT member_id, notified_on FROM service_assignments WHERE item_id=?", [item_id])}
     a.execute_db("DELETE FROM service_assignments WHERE item_id=?", [item_id])
     if ids:
         placeholders = ','.join('?' * len(ids))
         valid = [r['id'] for r in a.query_db(f"SELECT id FROM members WHERE id IN ({placeholders})", ids)]
-        for mid in valid:
-            a.execute_db("INSERT INTO service_assignments (item_id, member_id) VALUES (?,?)", [item_id, mid])
+        for mid in valid:       # people who were already on this part keep their "already emailed" mark, so an edit never re-emails them
+            a.execute_db("INSERT INTO service_assignments (item_id, member_id, notified_on) VALUES (?,?,?)", [item_id, mid, already_told.get(mid)])
 
 
 def _renumber(plan_id, ordered_ids):
@@ -295,7 +384,23 @@ def publish(plan_id):
     if plan:
         a.execute_db("UPDATE service_plans SET is_published=1 WHERE id=?", [plan_id])
         a.audit('SERVICE_PLAN_PUBLISHED', 'service_plan', plan_id, plan['title'])
-        flash('Published. The people assigned to a part can now see it.', 'success')
+        msg, level = _describe(notify_assignees(plan_id), published_now=True)
+        flash(msg, level)
+    return redirect(url_for('service.view', plan_id=plan_id))
+
+
+@service_bp.route('/service/<int:plan_id>/notify', methods=['POST'])
+@_events_required
+def notify(plan_id):
+    """Email everyone on a published plan again (for example after the plan changed)."""
+    plan = _get_plan(plan_id)
+    if not plan or not plan['is_published']:
+        flash('Publish the plan first; then you can email the team.', 'warning')
+        return redirect(url_for('service.view', plan_id=plan_id)) if plan else redirect(url_for('service.index'))
+    result = notify_assignees(plan_id, resend=True)
+    _app().audit('SERVICE_PLAN_EMAILED_AGAIN', 'service_plan', plan_id, plan['title'], f"{result['emailed']} emailed")
+    msg, level = _describe(result)
+    flash(msg or 'Nobody to email.', level)
     return redirect(url_for('service.view', plan_id=plan_id))
 
 
@@ -373,7 +478,17 @@ def add_item(plan_id):
         "INSERT INTO service_items (plan_id, sort_order, item_time, title, details, assignee_text) VALUES (?,?,?,?,?,?)",
         [plan_id, top + 1, item_time, title, details, assignee_text])
     _set_people(item_id, request.form.getlist('member_ids'))
+    _tell_new_people(plan_id)
     return redirect(url_for('service.view', plan_id=plan_id) + '#item-' + str(item_id))
+
+
+def _tell_new_people(plan_id):
+    plan = _get_plan(plan_id)
+    if plan and plan['is_published']:
+        result = notify_assignees(plan_id)
+        if result['emailed'] or result['no_email']:          # stay quiet unless somebody was actually told
+            msg, level = _describe(result)
+            flash(msg, level)
 
 
 @service_bp.route('/service/<int:plan_id>/items/<int:item_id>/edit', methods=['POST'])
@@ -389,6 +504,7 @@ def edit_item(plan_id, item_id):
     a.execute_db("UPDATE service_items SET item_time=?, title=?, details=?, assignee_text=? WHERE id=? AND plan_id=?",
                  [item_time, title, details, assignee_text, item_id, plan_id])
     _set_people(item_id, request.form.getlist('member_ids'))
+    _tell_new_people(plan_id)
     return redirect(url_for('service.view', plan_id=plan_id) + '#item-' + str(item_id))
 
 

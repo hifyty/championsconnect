@@ -63,6 +63,10 @@
     {% if admin %}
     <div class="os-admin-actions os-admin">
       {% if plan.is_published %}
+      <form method="POST" action="{{ url_for('service.notify', plan_id=plan.id) }}" style="display:inline;" onsubmit="return confirm('Email everyone on this plan their part again?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-sm btn-outline" title="Send the team their parts again, for example after a change">✉ Email team again</button>
+      </form>
       <form method="POST" action="{{ url_for('service.unpublish', plan_id=plan.id) }}" style="display:inline;">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="btn btn-sm btn-outline">Unpublish</button>

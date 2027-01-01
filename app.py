@@ -1209,6 +1209,16 @@ def init_db():
         except Exception:
             pass                                              # already there
 
+    # Remember who has already been emailed about their part in a published order of service. The first time the column
+    # is added, everyone on a plan that is ALREADY published counts as told, so turning this on never mass-emails old plans.
+    try:
+        _exec(db, "ALTER TABLE service_assignments ADD COLUMN notified_on TEXT")
+        _exec(db, "UPDATE service_assignments SET notified_on='before-emails' WHERE item_id IN "
+                  "(SELECT i.id FROM service_items i JOIN service_plans p ON i.plan_id=p.id WHERE p.is_published=1)")
+        db.commit()
+    except Exception:
+        pass                                                   # column already there
+
     # Rename the giving category Women of Zion -> Blessed Women. This MUST come before the defaults below are
     # seeded, otherwise a brand-new empty "Blessed Women" category would be created first and block the rename.
     try:

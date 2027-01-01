@@ -428,3 +428,13 @@ Flyers (JPG, PNG, GIF, WEBP or PDF, up to 5 MB) are stored **in the database**, 
 can no longer delete them. They are served from `/events/<id>/flyer` (public, cacheable, so members can share the
 link). Only the real file types are accepted (the first bytes must match the extension). On start-up any flyer still
 on the old disk folder is copied into the database, and event references to flyers that no longer exist are cleared.
+
+## Order of Service emails
+
+When an order of service is **published**, everyone assigned to a part gets one email listing **only their own parts**,
+with a link to the full plan (they sign in to see it). Nobody is emailed twice for the same plan:
+people added later get an email, people already told are not re-emailed when a part is edited, and unpublishing then
+republishing sends nothing new. **Email team again** on a published plan re-sends to everyone (for example after a
+change). Drafts never email anyone; plans dated in the past are ignored; people with no email address are counted and
+left for later; if email isn't set up, publishing still works and nobody is marked as told. Plans already published when this
+feature was added are treated as already told, so the upgrade never mass-emails old plans.
