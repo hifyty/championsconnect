@@ -452,3 +452,26 @@ one **featured event** with its flyer, on **Home**, the public **Contact** page 
 * Times come from the **time-zone database** (America/Edmonton), so the card follows the law: **Alberta moved to permanent
   daylight time ("Alberta Time", UTC-6 all year) in 2026.** No daylight-saving rules are hard-coded; keep `tzdata` in
   `requirements.txt` up to date. If no time-zone data is found at all, the app falls back to UTC-6.
+
+## Prayer Wall
+
+Members share prayer requests and pray for one another. A small **Prayer Team** (the new *Prayer Team* role, plus super
+admins) approves and cares for them; assign the role under Accounts & Roles. The wall is for **signed-in members only**.
+
+The person chooses two separate things:
+
+* **Where it goes:** the *prayer wall* (the Prayer Team approves it first) or *private* (only the Prayer Team sees it; it never
+  appears on the wall).
+* **How their name is treated:** *first name* (the wall shows a first name only, never a last name), *anonymous to others* (the wall
+  says "Anonymous"; the team can still see who it is, so they can follow up), or *completely anonymous* (no member is stored,
+  nothing is written to the audit log and it is not listed under "My requests", so nobody can follow up).
+
+Other rules: members tap **I'm praying** (only counts are shown, never who); the owner can mark a request **answered** with a
+praise note, or withdraw it; the team can take anything down. **Request text is never put in the audit log or in emails**: the
+team is emailed only that a request is waiting. Up to five requests a day per person. Code: `blueprints/prayer.py`; tests:
+`tests/test_prayer.py`.
+
+## A brand-new database
+
+A completely empty database is fully set up by **one** start (every table, column and starter row), so a new server or database
+(for example after moving to a paid plan) works at once. `tests/test_fresh_install.py` checks this in a separate process.

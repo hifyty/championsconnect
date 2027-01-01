@@ -1,0 +1,77 @@
+{% extends 'base.html' %}
+{% block title %}Prayer Team{% endblock %}
+{% block page_title %}🙏 Prayer Team{% endblock %}
+{% block topbar_actions %}<a href="{{ url_for('prayer.index') }}" class="btn btn-outline">← Prayer wall</a>{% endblock %}
+
+{% macro who_line(r) %}
+  {% if r.who %}<strong>{{ r.who }}</strong>{% if r.email %} · <a href="mailto:{{ r.email }}">{{ r.email }}</a>{% endif %}{% if r.phone %} · {{ r.phone }}{% endif %}
+    {% if r.name_mode == 'anonymous' %}<span class="badge badge-scheduled">shown as Anonymous on the wall</span>{% endif %}
+  {% else %}<strong>Completely anonymous</strong> <span style="color:var(--slate);">(no one can follow up)</span>{% endif %}
+{% endmacro %}
+{% macro actions(r, buttons) %}
+<form method="POST" action="{{ url_for('prayer.review', req_id=r.id) }}" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center;">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="text" name="team_note" maxlength="300" placeholder="Note for the team (optional, private)" value="" style="min-width:220px;">
+  {% for action, label, cls in buttons %}<button name="action" value="{{ action }}" class="btn btn-xs {{ cls }}">{{ label }}</button>{% endfor %}
+</form>
+{% endmacro %}
+
+{% block content %}
+<p style="color:var(--slate);font-size:0.88rem;margin-bottom:16px;">
+  These requests are personal. Please keep them confidential and don't share what you read here. Private requests never appear on the wall.
+</p>
+
+<div class="card mb-2" style="border-left:5px solid var(--gold);">
+  <div class="card-header"><div class="card-title">⏳ Waiting for approval to go on the wall ({{ waiting|length }})</div></div>
+  <div class="card-body" style="padding:0;">
+    {% for r in waiting %}
+    <div style="padding:14px 20px;border-bottom:1px solid #f1f1f1;">
+      <div style="font-size:0.82rem;">{{ who_line(r) }} · {{ r.created_on }}{% if r.category %} · {{ r.category }}{% endif %}</div>
+      <div style="white-space:pre-line;margin-top:4px;">{{ r.body }}</div>
+      {{ actions(r, [('approve','Approve','btn-gold'),('decline','Decline','btn-outline'),('archive','Close','btn-outline')]) }}
+    </div>
+    {% else %}<div class="empty-state" style="padding:22px;"><p>Nothing waiting.</p></div>{% endfor %}
+  </div>
+</div>
+
+<div class="card mb-2">
+  <div class="card-header"><div class="card-title">🔒 Private requests ({{ private|length }})</div></div>
+  <div class="card-body" style="padding:0;">
+    {% for r in private %}
+    <div style="padding:14px 20px;border-bottom:1px solid #f1f1f1;">
+      <div style="font-size:0.82rem;">{{ who_line(r) }} · {{ r.created_on }}{% if r.category %} · {{ r.category }}{% endif %}</div>
+      <div style="white-space:pre-line;margin-top:4px;">{{ r.body }}</div>
+      {{ actions(r, [('archive','Prayed / close','btn-gold')]) }}
+    </div>
+    {% else %}<div class="empty-state" style="padding:22px;"><p>No open private requests.</p></div>{% endfor %}
+  </div>
+</div>
+
+<div class="card mb-2">
+  <div class="card-header"><div class="card-title">On the wall ({{ on_wall|length }})</div></div>
+  <div class="card-body" style="padding:0;">
+    {% for r in on_wall %}
+    <div style="padding:12px 20px;border-bottom:1px solid #f1f1f1;">
+      <div style="font-size:0.82rem;">{{ who_line(r) }} · {{ r.created_on }} · {{ r.prayed }} praying{% if r.is_answered %} · <span class="badge badge-success">Answered</span>{% endif %}</div>
+      <div style="white-space:pre-line;margin-top:4px;">{{ r.body }}</div>
+      {{ actions(r, [('archive','Take down','btn-outline')]) }}
+    </div>
+    {% else %}<div class="empty-state" style="padding:22px;"><p>Nothing on the wall.</p></div>{% endfor %}
+  </div>
+</div>
+
+{% if closed %}
+<div class="card">
+  <div class="card-header"><div class="card-title">Closed and declined (latest 30)</div></div>
+  <div class="card-body" style="padding:0;">
+    {% for r in closed %}
+    <div style="padding:10px 20px;border-bottom:1px solid #f1f1f1;opacity:.75;">
+      <div style="font-size:0.8rem;">{{ r.status|title }} · {{ r.audience }} · {{ r.created_on }}</div>
+      <div style="white-space:pre-line;font-size:0.88rem;">{{ r.body }}</div>
+      {{ actions(r, [('reopen','Reopen','btn-outline')]) }}
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

@@ -158,6 +158,14 @@
     <a href="{{ url_for('training.index') }}" class="nav-link {% if request.endpoint and request.endpoint.startswith('training.') %}active{% endif %}">
       <span class="nav-icon">📖</span> <span>Spiritual Development</span>
     </a>
+    <a href="{{ url_for('prayer.index') }}" class="nav-link {% if request.endpoint in ['prayer.index','prayer.submit'] %}active{% endif %}">
+      <span class="nav-icon">🙏</span> <span>Prayer</span>
+    </a>
+    {% if is_prayer_admin() %}
+    <a href="{{ url_for('prayer.team') }}" class="nav-link {% if request.endpoint == 'prayer.team' %}active{% endif %}">
+      <span class="nav-icon">🕊️</span> <span>Prayer Team{% if prayer_waiting() %} ({{ prayer_waiting() }}){% endif %}</span>
+    </a>
+    {% endif %}
     {% if session.get('role') in ['super_admin','admin'] %}
     <a href="{{ url_for('fellowship_transfer_list') }}" class="nav-link {% if request.endpoint=='fellowship_transfer_list' %}active{% endif %}">
       <span class="nav-icon">🔄</span> <span>Fellowship Transfers</span>
@@ -190,7 +198,7 @@
       <div class="user-avatar">{{ current_user.first_name[0] }}{{ current_user.last_name[0] }}</div>
       <div class="user-info">
         <div class="name">{{ current_user.first_name }} {{ current_user.last_name }}</div>
-        <div class="role">{{ {'super_admin':'Super Admin','finance_admin':'Finance Admin','choir_admin':'Choir Admin','content_admin':'Content Admin','events_admin':'Events Admin','children_admin':'Children\'s Admin','training_admin':'Training Admin','admin':'Super Admin','finance':'Finance Admin','member':'Member'}.get(current_user.role, current_user.role|title) }}</div>
+        <div class="role">{{ {'super_admin':'Super Admin','finance_admin':'Finance Admin','choir_admin':'Choir Admin','content_admin':'Content Admin','events_admin':'Events Admin','children_admin':'Children\'s Admin','training_admin':'Training Admin','prayer_admin':'Prayer Team','admin':'Super Admin','finance':'Finance Admin','member':'Member'}.get(current_user.role, current_user.role|title) }}</div>
       </div>
     </div>
     {% endif %}

@@ -1,0 +1,91 @@
+{% extends 'base.html' %}
+{% block title %}Prayer{% endblock %}
+{% block page_title %}🙏 Prayer{% endblock %}
+{% block topbar_actions %}{% if is_team %}<a href="{{ url_for('prayer.team') }}" class="btn btn-gold">Prayer Team page{% if prayer_waiting() %} ({{ prayer_waiting() }} waiting){% endif %}</a>{% endif %}{% endblock %}
+
+{% block content %}
+<style>
+  .pr-opt { display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border:1.5px solid #e7e2d6; border-radius:10px; margin-bottom:8px; cursor:pointer; text-transform:none; letter-spacing:0; font-weight:500; }
+  .pr-opt input { width:auto; margin-top:4px; }
+  .pr-opt small { display:block; color:var(--slate); font-weight:400; margin-top:2px; }
+  .pr-item { padding:16px 20px; border-bottom:1px solid #f1f1f1; }
+  .pr-item:last-child { border-bottom:none; }
+  .pr-meta { color:var(--slate); font-size:0.78rem; margin-bottom:4px; }
+  .pr-body { white-space:pre-line; color:var(--navy); line-height:1.55; }
+  .pr-praise { margin-top:8px; background:#ecfdf5; border-left:4px solid #16a34a; padding:8px 12px; border-radius:6px; font-size:0.88rem; color:#166534; }
+  .pr-btn.on { background:var(--navy); color:#fff; }
+</style>
+
+<p style="color:var(--slate);font-size:0.9rem;margin-bottom:16px;">
+  “Pray for one another.” Share what's on your heart, and pray for others. You decide who can see your request and whether your name is shown.
+</p>
+
+<div class="card mb-2">
+  <div class="card-header"><div class="card-title">Share a prayer request</div></div>
+  <form method="POST" action="{{ url_for('prayer.submit') }}" class="card-body">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-group"><label>Your request *</label><textarea name="body" rows="4" maxlength="1000" required placeholder="How can we pray with you?"></textarea></div>
+    <div class="form-group"><label>Topic (optional)</label>
+      <select name="category"><option value="">—</option>{% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></div>
+    <div class="form-group"><label>Who can see it?</label>
+      <label class="pr-opt"><input type="radio" name="audience" value="wall" checked><span>Share on the prayer wall<small>Signed-in members can see it and pray for you. The Prayer Team approves it first.</small></span></label>
+      <label class="pr-opt"><input type="radio" name="audience" value="private"><span>Private: only the Prayer Team<small>It never appears on the wall.</small></span></label></div>
+    <div class="form-group"><label>How should your name be shown?</label>
+      <label class="pr-opt"><input type="radio" name="name_mode" value="first_name" checked><span>Show my first name<small>The wall shows your first name only. The Prayer Team knows who you are.</small></span></label>
+      <label class="pr-opt"><input type="radio" name="name_mode" value="anonymous"><span>Anonymous to others<small>The wall says “Anonymous”. The Prayer Team can still see who you are, so they can follow up with you.</small></span></label>
+      <label class="pr-opt"><input type="radio" name="name_mode" value="hidden"><span>Completely anonymous<small>Nothing links this request to you, not even for the Prayer Team, so nobody can follow up, and it won't show under “My requests”.</small></span></label></div>
+    <button class="btn btn-gold">Send request</button>
+    {% if not me %}<small style="display:block;margin-top:8px;color:#92400e;">Your login isn't linked to a member profile yet, so only “Completely anonymous” will work until an admin links it.</small>{% endif %}
+  </form>
+</div>
+
+{% if mine %}
+<div class="card mb-2">
+  <div class="card-header"><div class="card-title">My requests</div></div>
+  <div class="card-body" style="padding:0;">
+    {% for r in mine %}
+    <div class="pr-item">
+      <div class="pr-meta">{{ r.created_on }}{% if r.category %} · {{ r.category }}{% endif %} ·
+        {% if r.audience == 'private' %}<span class="badge badge-info">Private to the Prayer Team</span>
+        {% elif r.status == 'approved' %}<span class="badge badge-active">On the prayer wall</span>
+        {% elif r.status == 'declined' %}<span class="badge badge-inactive">Not shared on the wall</span>
+        {% else %}<span class="badge badge-scheduled">Waiting for approval</span>{% endif %}
+        {% if r.is_answered %}<span class="badge badge-success">Answered 🎉</span>{% endif %}</div>
+      <div class="pr-body">{{ r.body }}</div>
+      {% if r.answer_note %}<div class="pr-praise">🎉 {{ r.answer_note }}</div>{% endif %}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+        {% if not r.is_answered %}
+        <form method="POST" action="{{ url_for('prayer.answered', req_id=r.id) }}" style="display:flex;gap:6px;flex-wrap:wrap;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="text" name="answer_note" maxlength="300" placeholder="Praise note (optional)" style="min-width:200px;">
+          <button class="btn btn-xs btn-outline">Mark answered</button>
+        </form>{% endif %}
+        <form method="POST" action="{{ url_for('prayer.withdraw', req_id=r.id) }}" onsubmit="return confirm('Withdraw this request?');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-xs btn-outline">Withdraw</button></form>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-header"><div class="card-title">🙏 Prayer wall</div></div>
+  <div class="card-body" style="padding:0;">
+    {% for r in wall %}
+    <div class="pr-item" id="r{{ r.id }}">
+      <div class="pr-meta"><strong>{{ r.name }}</strong> · {{ r.created_on }}{% if r.category %} · {{ r.category }}{% endif %}{% if r.answered %} · <span class="badge badge-success">Answered 🎉</span>{% endif %}</div>
+      <div class="pr-body">{{ r.body }}</div>
+      {% if r.answer_note %}<div class="pr-praise">🎉 {{ r.answer_note }}</div>{% endif %}
+      <form method="POST" action="{{ url_for('prayer.pray', req_id=r.id) }}" style="margin-top:10px;display:flex;align-items:center;gap:10px;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-sm btn-outline pr-btn {% if r.i_prayed %}on{% endif %}">{% if r.i_prayed %}🙏 I'm praying ✓{% else %}🙏 I'm praying{% endif %}</button>
+        <span style="color:var(--slate);font-size:0.82rem;">{{ r.prayed }} {{ 'person is' if r.prayed == 1 else 'people are' }} praying</span>
+      </form>
+    </div>
+    {% else %}
+    <div class="empty-state" style="padding:30px;"><p>No requests on the wall yet. Be the first to share one above.</p></div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

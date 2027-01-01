@@ -275,6 +275,8 @@ from blueprints.categories import categories_bp  # Giving & expense categories
 app.register_blueprint(categories_bp)
 from blueprints.countdown import countdown_bp  # "Next up" countdown card
 app.register_blueprint(countdown_bp)
+from blueprints.prayer import prayer_bp  # Prayer Wall
+app.register_blueprint(prayer_bp)
 csrf.exempt(app.view_functions['giving.give_webhook'])  # Stripe server-to-server call, no session/form
 
 # Salted, slow password hashing (see passwords.py). Older unsalted SHA-256 passwords still work and are
@@ -1211,40 +1213,6 @@ def init_db():
         except Exception:
             pass                                              # already there
 
-    # "Next up" countdown: which schedule rows count, which weeks of the month they fall on, and which event is featured.
-    try:
-        _exec(db, "ALTER TABLE service_schedule ADD COLUMN countdown INTEGER DEFAULT 0")
-        _exec(db, "UPDATE service_schedule SET countdown=1 WHERE day='Sunday' AND name LIKE ?", ('%Worship%',))   # the first time only
-        db.commit()
-    except Exception:
-        pass
-    try:
-        _exec(db, "ALTER TABLE service_schedule ADD COLUMN weeks TEXT")
-        db.commit()
-    except Exception:
-        pass
-    for _when, _weeks in (('Last Friday of each month', 'L'), ('2nd, 3rd & 4th Sunday of each month', '2,3,4')):
-        try:                                       # turn the starter rows' wording into structure, unless someone already set it
-            _exec(db, "UPDATE service_schedule SET weeks=? WHERE weeks IS NULL AND when_text=?", (_weeks, _when))
-            db.commit()
-        except Exception:
-            pass
-    try:
-        _exec(db, "ALTER TABLE events ADD COLUMN show_countdown INTEGER DEFAULT 0")
-        db.commit()
-    except Exception:
-        pass
-
-    # Remember who has already been emailed about their part in a published order of service. The first time the column
-    # is added, everyone on a plan that is ALREADY published counts as told, so turning this on never mass-emails old plans.
-    try:
-        _exec(db, "ALTER TABLE service_assignments ADD COLUMN notified_on TEXT")
-        _exec(db, "UPDATE service_assignments SET notified_on='before-emails' WHERE item_id IN "
-                  "(SELECT i.id FROM service_items i JOIN service_plans p ON i.plan_id=p.id WHERE p.is_published=1)")
-        db.commit()
-    except Exception:
-        pass                                                   # column already there
-
     # Rename the giving category Women of Zion -> Blessed Women. This MUST come before the defaults below are
     # seeded, otherwise a brand-new empty "Blessed Women" category would be created first and block the rename.
     try:
@@ -1439,6 +1407,32 @@ def init_db():
         except Exception as _e:        # e.g. a "Blessed Women" category already exists: leave it as is
             print(f"[rename] skipped: {_e}")
 
+    # Prayer Wall (see blueprints/prayer.py). member_id is NULL for a "completely anonymous" request: nothing links it to anyone.
+    _exec_script(db, """
+        CREATE TABLE IF NOT EXISTS prayer_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            member_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+            body TEXT NOT NULL,
+            category TEXT,
+            audience TEXT NOT NULL DEFAULT 'wall',
+            name_mode TEXT NOT NULL DEFAULT 'first_name',
+            status TEXT NOT NULL DEFAULT 'new',
+            is_answered INTEGER DEFAULT 0,
+            answer_note TEXT,
+            answered_on TEXT,
+            team_note TEXT,
+            reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            reviewed_on TEXT,
+            created_on TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS prayer_prayed (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            request_id INTEGER NOT NULL REFERENCES prayer_requests(id) ON DELETE CASCADE,
+            member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+            UNIQUE(request_id, member_id)
+        );
+    """)
+
     # Event flyers (images / PDFs), stored in the database so a redeploy can't delete them.
     _exec_script(db, f"""
         CREATE TABLE IF NOT EXISTS event_flyers (
@@ -1624,6 +1618,40 @@ def init_db():
             UNIQUE(item_id, member_id)
         );
     """)
+
+    # "Next up" countdown: which schedule rows count, which weeks of the month they fall on, and which event is featured.
+    try:
+        _exec(db, "ALTER TABLE service_schedule ADD COLUMN countdown INTEGER DEFAULT 0")
+        _exec(db, "UPDATE service_schedule SET countdown=1 WHERE day='Sunday' AND name LIKE ?", ('%Worship%',))   # the first time only
+        db.commit()
+    except Exception:
+        pass
+    try:
+        _exec(db, "ALTER TABLE service_schedule ADD COLUMN weeks TEXT")
+        db.commit()
+    except Exception:
+        pass
+    for _when, _weeks in (('Last Friday of each month', 'L'), ('2nd, 3rd & 4th Sunday of each month', '2,3,4')):
+        try:                                       # turn the starter rows' wording into structure, unless someone already set it
+            _exec(db, "UPDATE service_schedule SET weeks=? WHERE weeks IS NULL AND when_text=?", (_weeks, _when))
+            db.commit()
+        except Exception:
+            pass
+    try:
+        _exec(db, "ALTER TABLE events ADD COLUMN show_countdown INTEGER DEFAULT 0")
+        db.commit()
+    except Exception:
+        pass
+
+    # Remember who has already been emailed about their part in a published order of service. The first time the column
+    # is added, everyone on a plan that is ALREADY published counts as told, so turning this on never mass-emails old plans.
+    try:
+        _exec(db, "ALTER TABLE service_assignments ADD COLUMN notified_on TEXT")
+        _exec(db, "UPDATE service_assignments SET notified_on='before-emails' WHERE item_id IN "
+                  "(SELECT i.id FROM service_items i JOIN service_plans p ON i.plan_id=p.id WHERE p.is_published=1)")
+        db.commit()
+    except Exception:
+        pass                                                   # column already there
     # Migration: seed a starter set of FAQ bot entries if the table is empty.
     # Admins can add/edit/remove these from Contact Page FAQs in the sidebar.
     try:
@@ -1706,7 +1734,7 @@ def init_db():
 # ─────────────────────────────────────────────
 # ROLE SYSTEM
 # Roles: super_admin (alias: admin), finance_admin (alias: finance),
-#        choir_admin, content_admin, events_admin, children_admin, training_admin, member.
+#        choir_admin, content_admin, events_admin, children_admin, training_admin, prayer_admin, member.
 #        "Fellowship leader" is not a user role: it is a person's role
 #        inside a house fellowship (fellowship_members.role = 'leader').
 # Rule: a super admin can do everything; every other admin role manages
@@ -1725,10 +1753,11 @@ ROLE_HIERARCHY = {
     'events_admin':   50,
     'children_admin': 50,
     'training_admin': 50,
+    'prayer_admin':   50,
     'member':         10,
 }
 ASSIGNABLE_ROLES = ['super_admin', 'finance_admin', 'choir_admin', 'content_admin', 'events_admin',
-                    'children_admin', 'training_admin', 'member']
+                    'children_admin', 'training_admin', 'prayer_admin', 'member']
 
 
 def get_role_level(role): return ROLE_HIERARCHY.get(role or 'member', 10)
@@ -1740,6 +1769,7 @@ def is_content_admin():  return session.get('role') in ('super_admin','admin','c
 def is_events_admin():   return session.get('role') in ('super_admin','admin','events_admin')
 def is_children_admin(): return session.get('role') in ('super_admin','admin','children_admin')
 def is_training_admin(): return session.get('role') in ('super_admin','admin','training_admin')   # Spiritual Development
+def is_prayer_admin():   return session.get('role') in ('super_admin','admin','prayer_admin')     # the Prayer Team
 def is_comms_admin():    return session.get('role') in ('super_admin','admin','events_admin')  # mass email / SMS (events admin, not finance)
 def is_choir_viewer():   return is_choir_admin() or bool(session.get('is_choir_member'))
 
@@ -1978,7 +2008,7 @@ def inject_globals():
         is_super_admin=is_super_admin, is_finance_admin=is_finance_admin,
         is_choir_admin=is_choir_admin, is_content_admin=is_content_admin,
         is_events_admin=is_events_admin, is_children_admin=is_children_admin,
-        is_comms_admin=is_comms_admin, is_choir_viewer=is_choir_viewer, is_training_admin=is_training_admin,
+        is_comms_admin=is_comms_admin, is_choir_viewer=is_choir_viewer, is_training_admin=is_training_admin, is_prayer_admin=is_prayer_admin,
     )
 
 
