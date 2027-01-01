@@ -21,14 +21,14 @@
   {% set ext = ev.flyer_filename.rsplit('.',1)[1].lower() if '.' in ev.flyer_filename else '' %}
   {% if ext in ['jpg','jpeg','png','gif','webp'] %}
   <div class="card mb-2" style="overflow:hidden;">
-    <img src="{{ url_for('static', filename='uploads/events/' + ev.flyer_filename) }}"
+    <img src="{{ url_for('event_flyer', event_id=ev.id) }}"
          alt="{{ ev.title }} flyer"
          style="width:100%;display:block;max-height:500px;object-fit:contain;background:#000;">
     <div style="padding:10px 16px;background:var(--ivory2);display:flex;justify-content:space-between;align-items:center;">
       <span style="font-size:0.8rem;color:var(--slate);">
         {% if ext == 'gif' %}🎬 Animated GIF flyer{% else %}🖼️ Event flyer{% endif %}
       </span>
-      <a href="{{ url_for('static', filename='uploads/events/' + ev.flyer_filename) }}"
+      <a href="{{ url_for('event_flyer', event_id=ev.id) }}"
          download class="btn btn-sm btn-outline">⬇ Download</a>
     </div>
   </div>
@@ -39,9 +39,9 @@
       <div>
         <div class="fw-bold">Program PDF attached</div>
         <div style="display:flex;gap:8px;margin-top:8px;">
-          <a href="{{ url_for('static', filename='uploads/events/' + ev.flyer_filename) }}"
+          <a href="{{ url_for('event_flyer', event_id=ev.id) }}"
              target="_blank" class="btn btn-sm btn-primary">View PDF</a>
-          <a href="{{ url_for('static', filename='uploads/events/' + ev.flyer_filename) }}"
+          <a href="{{ url_for('event_flyer', event_id=ev.id) }}"
              download class="btn btn-sm btn-outline">⬇ Download</a>
         </div>
       </div>

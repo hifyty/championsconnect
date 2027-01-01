@@ -421,3 +421,10 @@ Gifts from earlier years are receipted outside the app, so this app will not iss
 **first receipt year** (2027 by default; super admins can change it under Receipt settings). Earlier years don't
 appear in the Official Receipts register, and a request for one explains why. This keeps the two systems' receipt
 numbers from ever overlapping.
+
+## Event flyers
+
+Flyers (JPG, PNG, GIF, WEBP or PDF, up to 5 MB) are stored **in the database**, not on the server's disk, so a redeploy
+can no longer delete them. They are served from `/events/<id>/flyer` (public, cacheable, so members can share the
+link). Only the real file types are accepted (the first bytes must match the extension). On start-up any flyer still
+on the old disk folder is copied into the database, and event references to flyers that no longer exist are cleared.

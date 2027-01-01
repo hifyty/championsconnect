@@ -462,6 +462,56 @@ STARTER_SCHEDULE = [
     ('Daily Early Morning Prayer',  'Every day', '05:00', '06:00', None, None, 0, 1, 0),
 ]
 
+# ── Event flyers live in the DATABASE (the server's disk is wiped on every redeploy) ──
+FLYER_TYPES = {'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png', 'gif': 'image/gif',
+               'webp': 'image/webp', 'pdf': 'application/pdf'}
+FLYER_MAX_BYTES = 5 * 1024 * 1024
+_OLD_FLYER_MAX_BYTES = 10 * 1024 * 1024       # the old upload screen allowed 10 MB; honour those when copying them in
+
+
+def _flyer_ok(ext, data):
+    """Do the file's first bytes match what its extension says it is?"""
+    if ext in ('jpg', 'jpeg'):
+        return data[:3] == b'\xff\xd8\xff'
+    if ext == 'png':
+        return data[:8] == b'\x89PNG\r\n\x1a\n'
+    if ext == 'gif':
+        return data[:6] in (b'GIF87a', b'GIF89a')
+    if ext == 'webp':
+        return data[:4] == b'RIFF' and data[8:12] == b'WEBP'
+    if ext == 'pdf':
+        return data[:4] == b'%PDF'
+    return False
+
+
+def _binary(data):
+    """Wrap raw bytes for a database parameter (Postgres needs psycopg2.Binary; SQLite takes bytes)."""
+    return psycopg2.Binary(data) if USE_POSTGRES else data
+
+
+def _migrate_flyers_to_db(db):
+    """Copy flyers that are still on disk into the database, then forget references to files that no longer exist."""
+    upload_dir = os.path.join(os.path.dirname(__file__), 'static', 'uploads', 'events')
+    try:
+        rows = _exec(db, "SELECT id, flyer_filename FROM events WHERE flyer_filename IS NOT NULL "
+                         "AND id NOT IN (SELECT event_id FROM event_flyers)").fetchall()
+        for r in rows:
+            name = os.path.basename(r['flyer_filename'])
+            ext = os.path.splitext(name)[1].lower().lstrip('.')
+            try:
+                with open(os.path.join(upload_dir, name), 'rb') as fh:
+                    data = fh.read(_OLD_FLYER_MAX_BYTES + 1)
+            except OSError:
+                continue
+            if ext in FLYER_TYPES and data and len(data) <= _OLD_FLYER_MAX_BYTES and _flyer_ok(ext, data):
+                _exec(db, "INSERT INTO event_flyers (event_id, content_type, size_bytes, data, uploaded_on) VALUES (?,?,?,?,?)",
+                      (r['id'], FLYER_TYPES[ext], len(data), _binary(data), date.today().isoformat()))
+        _exec(db, "UPDATE events SET flyer_filename=NULL WHERE flyer_filename IS NOT NULL AND id NOT IN (SELECT event_id FROM event_flyers)")
+        db.commit()
+    except Exception as e:
+        print(f"[flyers] could not move old flyers into the database: {e}")
+
+
 # Starter departments (name, icon, one-line description). Generic and editable; no leaders or times are assumed.
 STARTER_DEPARTMENTS = [
     ('Choir',     '🎵', 'Leading the church in worship through song.'),
@@ -1352,6 +1402,18 @@ def init_db():
             _exec(db, _sql, _args)
         except Exception as _e:        # e.g. a "Blessed Women" category already exists: leave it as is
             print(f"[rename] skipped: {_e}")
+
+    # Event flyers (images / PDFs), stored in the database so a redeploy can't delete them.
+    _exec_script(db, f"""
+        CREATE TABLE IF NOT EXISTS event_flyers (
+            event_id INTEGER PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,
+            content_type TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            data {'BYTEA' if USE_POSTGRES else 'BLOB'} NOT NULL,
+            uploaded_on TEXT
+        );
+    """)
+    _migrate_flyers_to_db(db)
 
     # Departments = serving teams (see blueprints/departments.py). The six below are created ONCE, when the table
     # is first made; after that they are yours to edit, hide or delete and are never re-added.
@@ -2841,36 +2903,70 @@ def events():
 @events_required
 def add_event():
     import uuid
-    flyer_filename = None
+    from datetime import datetime as _dt
+    title = (request.form.get('title') or '').strip()
+    event_date = (request.form.get('event_date') or '').strip()
+    try:
+        _dt.strptime(event_date, '%Y-%m-%d')
+    except ValueError:
+        event_date = ''
+    if not title or not event_date:
+        flash('Please give the event a title and a valid date.', 'danger')
+        return redirect(url_for('events'))
+    flyer_filename, flyer_data = None, None
     file = request.files.get('flyer')
     if file and file.filename:
-        ext = os.path.splitext(file.filename)[1].lower()
-        allowed = {'.jpg','.jpeg','.png','.gif','.webp','.pdf'}
-        if ext not in allowed:
-            flash('Invalid file type. Allowed: JPG, PNG, GIF, WEBP, PDF','danger')
+        ext = os.path.splitext(file.filename)[1].lower().lstrip('.')
+        if ext not in FLYER_TYPES:
+            flash('Invalid file type. Allowed: JPG, PNG, GIF, WEBP, PDF', 'danger')
             return redirect(url_for('events'))
-        flyer_filename = f"event_{uuid.uuid4().hex[:12]}{ext}"
-        upload_dir = os.path.join(os.path.dirname(__file__), 'static', 'uploads', 'events')
-        os.makedirs(upload_dir, exist_ok=True)
-        file.save(os.path.join(upload_dir, flyer_filename))
-    execute_db("INSERT INTO events (title,event_date,start_time,end_time,location,description,event_type,flyer_filename,created_by) VALUES (?,?,?,?,?,?,?,?,?)", (
-        request.form.get('title'), request.form.get('event_date'), request.form.get('start_time'),
-        request.form.get('end_time'), request.form.get('location'), request.form.get('description'),
-        request.form.get('event_type'), flyer_filename, session.get('user_id')))
-    flash('Event created!' + (' Flyer uploaded ✅' if flyer_filename else ''), 'success')
+        flyer_data = file.read(FLYER_MAX_BYTES + 1)
+        if not flyer_data:
+            flash('That flyer file is empty.', 'danger')
+            return redirect(url_for('events'))
+        if len(flyer_data) > FLYER_MAX_BYTES:
+            flash(f'That flyer is too large. The limit is {FLYER_MAX_BYTES // (1024 * 1024)} MB.', 'danger')
+            return redirect(url_for('events'))
+        if not _flyer_ok(ext, flyer_data):
+            flash(f"That file doesn't look like a real .{ext} file, so it wasn't uploaded.", 'danger')
+            return redirect(url_for('events'))
+        flyer_filename = f"event_{uuid.uuid4().hex[:12]}.{ext}"
+    event_id = execute_db_get_id(
+        "INSERT INTO events (title,event_date,start_time,end_time,location,description,event_type,flyer_filename,created_by) VALUES (?,?,?,?,?,?,?,?,?)",
+        [title, event_date, request.form.get('start_time'), request.form.get('end_time'), request.form.get('location'),
+         request.form.get('description'), request.form.get('event_type'), flyer_filename, session.get('user_id')])
+    if flyer_data:
+        ext = flyer_filename.rsplit('.', 1)[1]
+        execute_db("INSERT INTO event_flyers (event_id, content_type, size_bytes, data, uploaded_on) VALUES (?,?,?,?,?)",
+                   [event_id, FLYER_TYPES[ext], len(flyer_data), _binary(flyer_data), date.today().isoformat()])
+    audit('EVENT_ADDED', 'event', event_id, title, 'with flyer' if flyer_data else None)
+    flash('Event created!' + (' Flyer uploaded ✅' if flyer_data else ''), 'success')
     return redirect(url_for('events'))
 
 @app.route('/events/<int:event_id>/delete', methods=['POST'])
 @events_required
 def delete_event(event_id):
-    ev = query_db("SELECT flyer_filename FROM events WHERE id=?", [event_id], one=True)
-    if ev and ev['flyer_filename']:
-        try:
-            os.remove(os.path.join(os.path.dirname(__file__), 'static', 'uploads', 'events', ev['flyer_filename']))
-        except Exception:
-            pass
+    ev = query_db("SELECT title FROM events WHERE id=?", [event_id], one=True)
+    execute_db("DELETE FROM event_flyers WHERE event_id=?", [event_id])
     execute_db("DELETE FROM events WHERE id=?", [event_id])
+    if ev:
+        audit('EVENT_DELETED', 'event', event_id, ev['title'])
     flash('Event deleted.','info'); return redirect(url_for('events'))
+
+@app.route('/events/<int:event_id>/flyer')
+def event_flyer(event_id):
+    """The event's flyer. Public on purpose: flyers are promotional material that members share with friends."""
+    from flask import abort, Response
+    row = query_db("SELECT content_type, data FROM event_flyers WHERE event_id=?", [event_id], one=True)
+    if not row:
+        abort(404)
+    data = bytes(row['data'])
+    resp = Response(data, mimetype=row['content_type'])
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    resp.headers['Cache-Control'] = 'public, max-age=3600'
+    resp.set_etag(hashlib.md5(data).hexdigest())
+    return resp.make_conditional(request)
+
 
 @app.route('/events/<int:event_id>')
 @login_required
