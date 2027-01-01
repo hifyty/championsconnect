@@ -32,7 +32,7 @@ class ReceiptCase(Base):
                 m.execute_db(f"DELETE FROM {t}")
             m.execute_db("""UPDATE church_settings SET org_name='Test Church', org_address='1 Main St, Edmonton, AB T5S 2X4',
                 org_city='Edmonton, Alberta', cra_number='123456789 RR0001', receipt_charity_name='Test Church Inc.',
-                receipt_place='Edmonton, Alberta', receipt_signer_name='Pat Treasurer', receipt_signer_title='Treasurer'""")
+                receipt_place='Edmonton, Alberta', receipt_signer_name='Pat Treasurer', receipt_signer_title='Treasurer', receipt_first_year=2000""")
             m.execute_db("UPDATE members SET address='5 Elm Road, Edmonton, AB' WHERE id=?", [self.mid['memberA']])
             m.execute_db("UPDATE members SET address=NULL WHERE id=?", [self.mid['leaderA']])
             m.execute_db("UPDATE members SET address='9 Oak Ave, Edmonton, AB' WHERE id=?", [self.mid['outsider']])
@@ -507,6 +507,60 @@ class MoneyPrecision(ReceiptCase):
         with m.app.app_context():
             kept = [r['amount'] for r in m.query_db("SELECT amount FROM donations WHERE member_id=? ORDER BY id", [self.mid['memberA']])]
         self.assertEqual(kept, amounts)                          # the cents survive the conversion (99,999.99 must NOT become 100,000.00)
+
+
+class FirstReceiptYear(ReceiptCase):
+    """Official receipts in this app start with 2027 (earlier years are receipted outside the app)."""
+    def setUp(self):
+        super().setUp()
+        with m.app.app_context():
+            m.execute_db("UPDATE church_settings SET receipt_first_year=NULL")          # back to the built-in default, 2027
+
+    OLD = 2024                                           # a year that is before 2027 no matter when the tests are run
+
+    def test_the_default_first_year_is_2027(self):
+        from blueprints.receipts import first_receipt_year
+        with m.app.app_context():
+            self.assertEqual(first_receipt_year(), 2027)
+
+    def test_earlier_years_are_refused_with_a_clear_reason(self):
+        self.gift('memberA', 100, f'{self.OLD}-03-01')
+        r = self.fin.post('/receipts/issue', data={'year': str(self.OLD), 'member_id': str(self.mid['memberA'])}, follow_redirects=True)
+        self.assertIn('from 2027 onward', r.get_data(as_text=True))
+        self.assertEqual(self.n("SELECT COUNT(*) FROM receipts"), 0)
+        self.fin.post('/receipts/issue', data={'year': str(self.OLD), 'member_id': 'all'})
+        self.assertEqual(self.n("SELECT COUNT(*) FROM receipts"), 0)
+
+    def test_the_register_starts_at_2027_and_never_lists_earlier_years(self):
+        self.gift('memberA', 100, f'{self.OLD}-03-01')
+        r = self.fin.get(f'/receipts?year={self.OLD}', follow_redirects=False)
+        h = r.get_data(as_text=True)
+        self.assertIn('start with <strong>2027</strong>', h)
+        self.assertIn('Ready to receipt for 2027', h)                                  # asked for an earlier year: shown 2027 instead
+        self.assertNotIn(f'year={self.OLD}"', h)
+        self.assertNotIn('memberA T</strong>', h)                                      # last year's gift isn't offered a receipt
+        self.assertIn('year=2027', h)
+
+    def test_old_bad_gifts_are_not_reported_but_new_ones_are(self):
+        with m.app.app_context():
+            m.execute_db("INSERT INTO donations (member_id, amount, donation_date, payment_method) VALUES (?,?,?,'cash')", [self.mid['memberA'], -5, '2019-04-01'])
+            m.execute_db("INSERT INTO donations (member_id, amount, donation_date, payment_method) VALUES (?,?,?,'cash')", [self.mid['memberA'], -7, '2028-04-01'])
+        h = self.fin.get('/receipts?year=2027').get_data(as_text=True)
+        self.assertIn('is not a positive number', h)
+        self.assertEqual(h.count('is not a positive number'), 1)                      # only the 2028 one
+
+    def test_super_admin_can_move_the_first_year_and_it_is_validated(self):
+        sa = self.client('super_admin_u')
+        for bad in ('1999', 'abc', '2101', '20.5'):
+            sa.post('/receipts/settings', data={'receipt_signer_name': 'Pat', 'receipt_first_year': bad})
+            self.assertIsNone(self.n("SELECT receipt_first_year FROM church_settings"), bad)
+        sa.post('/receipts/settings', data={'receipt_charity_name': 'Test Church', 'receipt_place': 'Edmonton', 'receipt_signer_name': 'Pat',
+                                             'receipt_signer_title': 'Treasurer', 'receipt_first_year': str(YEAR)})
+        self.assertEqual(self.n("SELECT receipt_first_year FROM church_settings"), YEAR)
+        self.gift('memberA', 100, f'{YEAR}-03-01')
+        self.fin.post('/receipts/issue', data={'year': str(YEAR), 'member_id': str(self.mid['memberA'])})
+        self.assertEqual(self.n("SELECT COUNT(*) FROM receipts"), 1)
+        self.assertIn('receipt_first_year', self.audit('RECEIPT_SETTINGS_CHANGED')[-1]['detail'])
 
 
 if __name__ == '__main__':

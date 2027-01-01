@@ -1120,6 +1120,7 @@ def init_db():
         ('receipt_place',        'TEXT'),
         ('receipt_signer_name',  'TEXT'),
         ('receipt_signer_title', 'TEXT'),
+        ('receipt_first_year',   'INTEGER'),
     ]:
         try:
             _exec(db, f"ALTER TABLE church_settings ADD COLUMN {col} {definition}")

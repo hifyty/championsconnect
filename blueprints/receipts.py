@@ -41,6 +41,9 @@ from finance_validation import clean_text, clean_year
 
 receipts_bp = Blueprint('receipts', __name__)
 
+# This app issues official receipts from 2027 onward. Gifts of earlier years were receipted outside the app, and the
+# two numbering schemes must never mix. A super admin can change the year under Receipt settings.
+DEFAULT_FIRST_RECEIPT_YEAR = 2027
 OFFICIAL_STATEMENT = 'Official receipt for income tax purposes'
 CRA_WEBSITE = 'canada.ca/charities-giving'
 _REG_RE = re.compile(r'^[0-9]{9}RR[0-9]{4}$')
@@ -141,6 +144,16 @@ SETTING_LABELS = {
 }
 
 
+def first_receipt_year(cs=None):
+    """The first year this app issues official receipts for (default 2027)."""
+    cs = cs if cs is not None else dict(_app().get_church_settings())
+    try:
+        year = int(cs.get('receipt_first_year') or 0)
+    except (TypeError, ValueError):
+        year = 0
+    return year if 2000 <= year <= 2100 else DEFAULT_FIRST_RECEIPT_YEAR
+
+
 def receipt_settings():
     """(values, missing): what will be printed on every receipt, and what is still needed."""
     cs = dict(_app().get_church_settings())
@@ -156,6 +169,7 @@ def receipt_settings():
     missing = [SETTING_LABELS[k] for k, v in values.items() if not v]
     if reg and not _REG_RE.match(reg):
         missing.append('CRA registration number looks wrong (expected 9 digits, "RR", 4 digits)')
+    values['first_year'] = first_receipt_year(cs)
     return values, missing
 
 
@@ -266,6 +280,9 @@ def issue_receipt(member_id, year, user_id, replaces=None):
         return None, 'Please choose a valid year.'
     if year < 2000 or year > date.today().year:
         return None, 'Receipts can only be issued for a year that has started.'
+    first = first_receipt_year()
+    if year < first:
+        return None, f'This app issues official receipts from {first} onward. Receipts for earlier years are handled outside the app.'
     values, missing = receipt_settings()
     if missing:
         return None, 'Receipt settings are incomplete: ' + '; '.join(missing) + '.'
@@ -428,14 +445,18 @@ def build_pdf(r):
 # ───────────────────────── finance: register and issuing ─────────────────────────
 
 def _bad_gift_rows():
-    """Donations that cannot go on any receipt: unreadable date, or an amount that isn't a positive number."""
+    """Donations that cannot go on any receipt: unreadable date, or an amount that isn't a positive number.
+    Gifts dated before the first receipt year are handled outside the app, so they are not reported."""
     bad = []
+    first = str(first_receipt_year())
     for r in _app().query_db("SELECT id, donation_date, amount, donor_name FROM donations"):
         try:
             amount = float(r['amount'])
         except (TypeError, ValueError):
             amount = float('nan')
         reasons = []
+        if _valid_date(str(r['donation_date'] or '')) and str(r['donation_date'])[:4] < first:
+            continue
         if not _valid_date(str(r['donation_date'] or '')):
             reasons.append(f"date '{r['donation_date']}' is not a real date")
         if not math.isfinite(amount) or amount <= 0:
@@ -450,10 +471,15 @@ def _bad_gift_rows():
 def index():
     a = _app()
     today = date.today()
-    default_year = str(today.year - 1 if today.month <= 3 else today.year)
+    first = first_receipt_year()
+    default_year = str(max(first, today.year - 1 if today.month <= 3 else today.year))
     year = clean_year(request.args.get('year', default_year))
-    years = sorted({int(r['yr']) for r in a.query_db("SELECT DISTINCT strftime('%Y',donation_date) AS yr FROM donations")
-                    if str(r['yr'] or '').isdigit()} | {today.year, int(year)}, reverse=True)
+    if int(year) < first:
+        if 'year' in request.args:
+            flash(f'This app issues official receipts from {first} onward, so that is where we start.', 'info')
+        year = str(first)
+    years = sorted({y for y in ({int(r['yr']) for r in a.query_db("SELECT DISTINCT strftime('%Y',donation_date) AS yr FROM donations")
+                                 if str(r['yr'] or '').isdigit()} | {today.year, first, int(year)}) if y >= first}, reverse=True)
 
     donors = a.query_db(
         """SELECT d.member_id, COUNT(*) AS n, SUM(d.amount) AS total FROM donations d
@@ -492,7 +518,7 @@ def index():
     values, missing = receipt_settings()
     return render_template('receipts_index.html', year=year, years=years, values=values, missing=missing,
                            to_issue=to_issue, no_address=no_address, receipts=receipts, bad=_bad_gift_rows()[:25],
-                           unattached=unattached, excluded=excluded, ready_count=sum(1 for t in to_issue if t['address_ok']),
+                           unattached=unattached, excluded=excluded, first_year=first, ready_count=sum(1 for t in to_issue if t['address_ok']),
                            email_ready=_app().email_is_configured(_app()._fetch_one_standalone("SELECT * FROM email_settings LIMIT 1")),
                            is_super=a.is_super_admin())
 
@@ -658,9 +684,14 @@ def settings():
         if errs:
             flash(errs[0], 'danger')
             return redirect(url_for('receipts.settings'))
+        raw_year = (request.form.get('receipt_first_year') or '').strip()
+        if raw_year and (not raw_year.isdigit() or not 2000 <= int(raw_year) <= 2100):
+            flash('The first receipt year must be a year between 2000 and 2100 (or leave it blank for 2027).', 'danger')
+            return redirect(url_for('receipts.settings'))
+        vals['receipt_first_year'] = int(raw_year) if raw_year else None
         before = dict(a.get_church_settings())
-        a.execute_db("UPDATE church_settings SET receipt_charity_name=?, receipt_place=?, receipt_signer_name=?, receipt_signer_title=?",
-                     [vals['receipt_charity_name'], vals['receipt_place'], vals['receipt_signer_name'], vals['receipt_signer_title']])
+        a.execute_db("UPDATE church_settings SET receipt_charity_name=?, receipt_place=?, receipt_signer_name=?, receipt_signer_title=?, receipt_first_year=?",
+                     [vals['receipt_charity_name'], vals['receipt_place'], vals['receipt_signer_name'], vals['receipt_signer_title'], vals['receipt_first_year']])
         changed = '; '.join(f"{k}: {before.get(k) or '(blank)'} → {v or '(blank)'}" for k, v in vals.items() if (before.get(k) or None) != v)
         a.audit('RECEIPT_SETTINGS_CHANGED', 'church_settings', None, None, changed or 'nothing changed')
         flash('Receipt settings saved.', 'success')

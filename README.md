@@ -414,3 +414,10 @@ rename, hide, or delete a category that has never been used.
   decide which categories qualify. Changing it after receipts are issued flags those receipts as out of date.
 * Renaming applies from now on; receipts already issued keep the name they were issued with. Every change is audit-logged.
 * Code: `blueprints/categories.py`; tests: `tests/test_categories.py`.
+
+## Official receipts start with 2027
+
+Gifts from earlier years are receipted outside the app, so this app will not issue a receipt for any year before the
+**first receipt year** (2027 by default; super admins can change it under Receipt settings). Earlier years don't
+appear in the Official Receipts register, and a request for one explains why. This keeps the two systems' receipt
+numbers from ever overlapping.

@@ -26,6 +26,9 @@
       <div class="form-group"><label>Authorised signatory: name *</label><input type="text" name="receipt_signer_name" maxlength="120" value="{{ cs.receipt_signer_name or '' }}"></div>
       <div class="form-group"><label>Title *</label><input type="text" name="receipt_signer_title" maxlength="120" value="{{ cs.receipt_signer_title or '' }}" placeholder="e.g. Treasurer"></div>
     </div>
+    <div class="form-group"><label>First year this app issues official receipts</label>
+      <input type="number" name="receipt_first_year" min="2000" max="2100" value="{{ cs.receipt_first_year or '' }}" placeholder="2027 (default)" style="max-width:180px;">
+      <small style="color:var(--slate);">Gifts from earlier years were receipted outside the app. Keep the two systems' receipt numbers apart: leave this blank for 2027.</small></div>
     <button class="btn btn-gold">Save</button>
   </form>
 </div>

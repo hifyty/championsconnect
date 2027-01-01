@@ -18,7 +18,7 @@ class CategoryCase(Base):
             m.execute_db("DELETE FROM finance_categories WHERE name LIKE ?", ['T-%'])
             m.execute_db("UPDATE finance_categories SET is_active=1, kind='both', receiptable=1")
             m.execute_db("""UPDATE church_settings SET org_name='Test Church', org_address='1 Main St, Edmonton, AB', org_city='Edmonton',
-                cra_number='123456789 RR0001', receipt_charity_name='Test Church', receipt_place='Edmonton', receipt_signer_name='Pat', receipt_signer_title='Treasurer'""")
+                cra_number='123456789 RR0001', receipt_charity_name='Test Church', receipt_place='Edmonton', receipt_signer_name='Pat', receipt_signer_title='Treasurer', receipt_first_year=2000""")
             m.execute_db("UPDATE members SET address='5 Elm Rd, Edmonton' WHERE id=?", [self.mid['memberA']])
         self.fin = self.client('finance_admin_u')
         self.floor = self.n("SELECT COALESCE(MAX(id),0) FROM audit_log")
