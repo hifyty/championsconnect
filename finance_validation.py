@@ -73,7 +73,7 @@ def clean_year(raw):
     return str(y) if 2000 <= y <= date.today().year + 1 else str(date.today().year)
 
 
-_NUMBERISH = re.compile(r'^[+-]?[\d\s().\-]+$')          # 12.50, -3, +1 (587) 937-5270
+_NUMBERISH = re.compile(r'^[+-]?[\d\s().\-]+$')          # 12.50, -3, +1 (780) 555-0100
 
 
 def csv_safe(value):

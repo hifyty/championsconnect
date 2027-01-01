@@ -46,7 +46,7 @@ class ValidationFunctions(unittest.TestCase):
     def test_csv_formula_injection(self):
         for evil in ('=1+1', '@SUM(A1)', '+cmd|calc', '-2+3+cmd', '\tx', '\rx', '=HYPERLINK("http://evil","x")'):
             self.assertTrue(fv.csv_safe(evil).startswith("'"), evil)
-        for fine in ('Ann Obi', '12.50', '-12.50', '+1 (587) 937-5270', '2026-03-01', '', None, 5):
+        for fine in ('Ann Obi', '12.50', '-12.50', '+1 (780) 555-0100', '2026-03-01', '', None, 5):
             self.assertEqual(fv.csv_safe(fine), '' if fine is None else fine, fine)
 
     def test_change_summary(self):
